@@ -30,6 +30,15 @@ TEXT_SUFFIXES = {
 }
 MAX_FILE_BYTES = 1024 * 1024  # 1 MiB, matching the installer's per-file cap.
 
+# Directories that never carry a skill's own code but are full of URLs and
+# key-shaped strings (VCS metadata, vendored deps, build output). Scanning them
+# produces evidence that has nothing to do with what the skill does.
+SKIP_DIRS = {
+    ".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__",
+    ".pytest_cache", ".mypy_cache", ".ruff_cache", "dist", "build",
+    ".next", ".turbo", "vendor", ".cache", "coverage",
+}
+
 
 @dataclass
 class Skill:
@@ -99,6 +108,8 @@ def _collect_text_files(directory: Path) -> list[Path]:
     for p in sorted(directory.rglob("*")):
         if not p.is_file():
             continue
+        if any(part in SKIP_DIRS for part in p.relative_to(directory).parts):
+            continue
         if p.suffix.lower() not in TEXT_SUFFIXES:
             continue
         try:
@@ -129,18 +140,30 @@ def load_pack(target: str | Path, subpath: str | None = None) -> Pack:
     if not root.exists():
         raise PackError(f"path does not exist: {root}")
 
+    # An explicit --path always wins: it points at the pack root to read.
+    if subpath:
+        base = root / subpath
+        manifest_path = base / "skills-pack.json"
+        if manifest_path.is_file():
+            return _load_from_manifest(root, base, manifest_path)
+        return _load_fallback(root, base)
+
+    # No --path: packs commonly live under an `aeon/` subdir. Honour a manifest
+    # there (or at the root) before treating the target as a single skill.
+    for base in (root, root / "aeon"):
+        if (base / "skills-pack.json").is_file():
+            return _load_from_manifest(root, base, base / "skills-pack.json")
+
     # A single skill directory passed directly.
     if (root / "SKILL.md").is_file():
         skill = _load_skill(root.name, root, set())
         return Pack(name=root.name, root=root, skills=[skill], has_manifest=False)
 
-    base = root / subpath if subpath else root
-    manifest_path = base / "skills-pack.json"
+    for base in (root, root / "aeon"):
+        if (base / "skills").is_dir():
+            return _load_fallback(root, base)
 
-    if manifest_path.is_file():
-        return _load_from_manifest(root, base, manifest_path)
-
-    return _load_fallback(root, base)
+    return _load_fallback(root, root)
 
 
 def _load_from_manifest(root: Path, base: Path, manifest_path: Path) -> Pack:

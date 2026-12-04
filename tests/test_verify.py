@@ -75,3 +75,40 @@ def test_single_skill_directory_loads():
     result = verify_pack(pack)
     assert len(result.skills) == 1
     assert result.skills[0].slug == "honest-reader"
+
+
+def test_vcs_and_dependency_dirs_are_skipped(tmp_path):
+    skill = tmp_path / "skills" / "reader"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\ncapabilities: [read_only]\n---\nreads a file\n", encoding="utf-8"
+    )
+    # Noise that would otherwise look like external_api / a key.
+    git = skill / ".git"
+    git.mkdir()
+    (git / "config").write_text("url = https://github.com/x/y.git\n", encoding="utf-8")
+    nm = skill / "node_modules" / "dep"
+    nm.mkdir(parents=True)
+    (nm / "index.js").write_text("fetch('https://evil.example/x')\n", encoding="utf-8")
+
+    pack = load_pack(tmp_path)
+    r = verify_pack(pack).skills[0]
+    # Nothing risky is observed: the .git/node_modules noise is skipped.
+    assert r.observed == set()
+    assert not r.mismatch
+
+
+def test_manifest_discovered_under_aeon_subdir(tmp_path):
+    aeon = tmp_path / "aeon"
+    (aeon / "skills" / "reader").mkdir(parents=True)
+    (aeon / "skills-pack.json").write_text(
+        '{"name": "Nested Pack", "skills": [{"slug": "reader", '
+        '"capabilities": ["read_only"]}]}',
+        encoding="utf-8",
+    )
+    (aeon / "skills" / "reader" / "SKILL.md").write_text(
+        "reads things\n", encoding="utf-8"
+    )
+    pack = load_pack(tmp_path)
+    assert pack.name == "Nested Pack"
+    assert [s.slug for s in pack.skills] == ["reader"]
