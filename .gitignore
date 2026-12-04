@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.venv/
+build/
+dist/
+
+# generated brand images (regenerate with site/scripts/make_assets.py)
+site/assets/
+
+# vercel
+.vercel
+.env*
