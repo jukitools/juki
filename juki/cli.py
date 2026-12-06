@@ -8,8 +8,9 @@ import os
 import sys
 from pathlib import Path
 
+from .baseline import BaselineError, apply_baseline, load_baseline, save_baseline
 from .capabilities import CAPABILITIES
-from .pack import PackError, load_pack
+from .pack import PackError, is_remote, load_pack, materialize
 from .verify import PackResult, SkillResult, verify_pack
 
 
@@ -40,6 +41,7 @@ def _result_to_dict(s: SkillResult, root: Path) -> dict:
         "declared": sorted(s.declared),
         "observed": sorted(s.observed),
         "undeclared": sorted(s.undeclared),
+        "baselined": sorted(s.baselined),
         "over_declared": sorted(s.over_declared),
         "mismatch": s.mismatch,
         "evidence": [
@@ -88,6 +90,9 @@ def _print_text(result: PackResult, root: Path, show_evidence: bool) -> None:
                 print(f"        {c.dim}{e.capability}{c.reset} {loc}  {e.label}")
                 if show_evidence:
                     print(f"          {c.dim}{e.line}{c.reset}")
+        if s.baselined:
+            print(f"      {c.dim}baselined:{c.reset} {', '.join(sorted(s.baselined))} "
+                  f"{c.dim}(accepted via baseline){c.reset}")
         if s.over_declared:
             print(f"      {c.yellow}over-declared:{c.reset} {', '.join(sorted(s.over_declared))} "
                   f"{c.dim}(declared but not observed){c.reset}")
@@ -105,7 +110,8 @@ def main(argv: list[str] | None = None) -> int:
         description="Verify a skill pack's declared capabilities against what "
                     "its code actually does.",
     )
-    parser.add_argument("target", help="pack directory, or a single skill directory")
+    parser.add_argument("target", help="pack directory, single skill directory, "
+                                        "or a git URL / owner/repo to clone")
     parser.add_argument("--path", dest="subpath", default=None,
                         help="subdirectory holding skills-pack.json (nested packs)")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
@@ -113,26 +119,56 @@ def main(argv: list[str] | None = None) -> int:
                         help="show the matched source line for every finding")
     parser.add_argument("--strict", action="store_true",
                         help="exit non-zero when any skill mismatches")
+    parser.add_argument("--baseline", metavar="FILE", default=None,
+                        help="accept the findings recorded in FILE; only new "
+                             "undeclared capabilities then count as mismatches")
+    parser.add_argument("--update-baseline", action="store_true",
+                        help="write current findings to --baseline and exit 0 "
+                             "(pins today's findings as the accepted set)")
     args = parser.parse_args(argv)
 
+    if args.update_baseline and not args.baseline:
+        parser.error("--update-baseline requires --baseline FILE")
+
     try:
-        pack = load_pack(args.target, args.subpath)
+        # A remote target is cloned into a temp dir that stays alive only for
+        # the duration of this block — the scan reads files, so load + verify
+        # + print all happen before materialize() cleans up.
+        with materialize(args.target) as local:
+            pack = load_pack(local, args.subpath)
+            result = verify_pack(pack)
     except PackError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    result = verify_pack(pack)
+    root = pack.root
+
+    if args.update_baseline:
+        data = save_baseline(args.baseline, result)
+        pinned = sum(len(c) for c in data["skills"].values())
+        print(f"wrote baseline {args.baseline}: "
+              f"{pinned} finding(s) across {len(data['skills'])} skill(s)",
+              file=sys.stderr)
+        return 0
+
+    if args.baseline:
+        try:
+            apply_baseline(result, load_baseline(args.baseline))
+        except BaselineError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
 
     if args.json:
         payload = {
             "pack": result.name,
+            "source": args.target if is_remote(args.target) else str(root),
             "taxonomy": list(CAPABILITIES),
             "mismatch_count": result.mismatch_count,
-            "skills": [_result_to_dict(s, pack.root) for s in result.skills],
+            "skills": [_result_to_dict(s, root) for s in result.skills],
         }
         print(json.dumps(payload, indent=2))
     else:
-        _print_text(result, pack.root, args.evidence)
+        _print_text(result, root, args.evidence)
 
     if args.strict and not result.ok:
         return 1

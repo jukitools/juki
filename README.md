@@ -36,8 +36,12 @@ Detection is static text triage, not a sandbox: it reports what the code is
 ## Usage
 
 ```bash
-# one pack (directory or git URL clone), prints a per-skill table
+# one pack directory, prints a per-skill table
 python -m juki path/to/pack
+
+# a remote pack: clone and verify in one step (git must be on PATH)
+python -m juki https://github.com/owner/some-pack
+python -m juki github.com/owner/some-pack        # shorthand
 
 # machine-readable
 python -m juki path/to/pack --json
@@ -48,6 +52,29 @@ python -m juki path/to/pack/skills/some-skill
 # non-zero exit when any skill mismatches (for CI)
 python -m juki path/to/pack --strict
 ```
+
+Remote targets are cloned shallowly into a temporary directory that is removed
+when the run finishes; nothing is left on disk.
+
+### Baselines
+
+`--strict` on its own is all-or-nothing: a pack with any known finding can
+never go green. A baseline pins the findings a reviewer has already accepted so
+`--strict` fails only on *new* ones — a ratchet instead of a gate.
+
+```bash
+# record today's findings as the accepted set
+python -m juki path/to/pack --baseline juki-baseline.json --update-baseline
+
+# later runs: accepted findings are shown as "baselined", not mismatches;
+# anything new still fails --strict
+python -m juki path/to/pack --baseline juki-baseline.json --strict
+```
+
+The baseline is plain JSON (`{"version": 1, "pack": ..., "skills": {slug:
+[capabilities]}}`) so it reviews cleanly in a diff. Only undeclared findings
+are recorded; a baselined capability that is no longer observed is ignored, and
+a capability that appears later surfaces as a fresh mismatch.
 
 ## Status
 

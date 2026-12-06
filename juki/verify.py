@@ -32,6 +32,10 @@ class SkillResult:
     undeclared: set[str]
     over_declared: set[str]
     evidence: list[Evidence] = field(default_factory=list)
+    # Undeclared capabilities a reviewer has already accepted via a baseline
+    # file. These are reported for transparency but no longer count as a
+    # mismatch, so `--strict` only fails on findings that are new.
+    baselined: set[str] = field(default_factory=set)
 
     @property
     def mismatch(self) -> bool:
