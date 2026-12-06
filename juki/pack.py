@@ -17,7 +17,14 @@ operator was told about either).
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -58,6 +65,86 @@ class Pack:
 
 class PackError(Exception):
     """A pack could not be loaded."""
+
+
+# A remote reference juki can clone before verifying. Covers the common git
+# transports plus GitHub/GitLab-style `host/owner/repo` shorthand. Local paths
+# (even ones that happen to contain a dot) are matched by existing on disk, so
+# this only needs to recognise things that are unambiguously remote.
+_REMOTE_RE = re.compile(
+    r"""^(?:
+        (?:https?|git|ssh|file)://  |   # explicit transport
+        git@ |                          # scp-style ssh
+        (?:github|gitlab|bitbucket)\.com[:/]   # bare host shorthand
+    )""",
+    re.IGNORECASE | re.VERBOSE,
+)
+
+CLONE_TIMEOUT_SECONDS = 120
+
+
+def is_remote(target: str | Path) -> bool:
+    """True when `target` names a repository to clone rather than a local path.
+
+    A path that already exists on disk is always treated as local, so a local
+    directory never gets misread as a URL.
+    """
+    if isinstance(target, Path):
+        return False
+    text = target.strip()
+    if not text:
+        return False
+    if os.path.exists(os.path.expanduser(text)):
+        return False
+    return bool(_REMOTE_RE.match(text)) or text.endswith(".git")
+
+
+def _normalise_remote(url: str) -> str:
+    """Expand `github.com/owner/repo` shorthand to a clonable https URL."""
+    url = url.strip()
+    if re.match(r"^(?:github|gitlab|bitbucket)\.com/", url, re.IGNORECASE):
+        return "https://" + url
+    return url
+
+
+@contextlib.contextmanager
+def materialize(target: str | Path) -> Iterator[Path]:
+    """Yield a local directory for `target`, cloning first if it is remote.
+
+    Remote clones are shallow, go to a temporary directory, and are removed when
+    the context exits. Local targets are yielded unchanged. `git` must be on
+    PATH for remote targets; its absence is reported as a `PackError`.
+    """
+    if not is_remote(target):
+        yield Path(target)
+        return
+
+    if shutil.which("git") is None:
+        raise PackError("git is not installed; cannot clone a remote pack")
+
+    url = _normalise_remote(str(target))
+    tmp = tempfile.mkdtemp(prefix="juki-clone-")
+    dest = Path(tmp) / "pack"
+    try:
+        proc = subprocess.run(
+            ["git", "clone", "--depth", "1", "--quiet", "--", url, str(dest)],
+            capture_output=True,
+            text=True,
+            timeout=CLONE_TIMEOUT_SECONDS,
+            check=False,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+            why = detail[-1] if detail else f"git exited {proc.returncode}"
+            raise PackError(f"could not clone {url}: {why}")
+        yield dest
+    except subprocess.TimeoutExpired as exc:
+        raise PackError(
+            f"cloning {url} timed out after {CLONE_TIMEOUT_SECONDS}s"
+        ) from exc
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _frontmatter_capabilities(skill_md: Path) -> set[str]:
@@ -146,6 +233,10 @@ def load_pack(target: str | Path, subpath: str | None = None) -> Pack:
         manifest_path = base / "skills-pack.json"
         if manifest_path.is_file():
             return _load_from_manifest(root, base, manifest_path)
+        # A --path aimed directly at a single skill directory.
+        if (base / "SKILL.md").is_file():
+            skill = _load_skill(base.name, base, set())
+            return Pack(name=base.name, root=root, skills=[skill], has_manifest=False)
         return _load_fallback(root, base)
 
     # No --path: packs commonly live under an `aeon/` subdir. Honour a manifest
