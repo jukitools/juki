@@ -44,6 +44,16 @@ def _result_to_dict(s: SkillResult, root: Path) -> dict:
         "baselined": sorted(s.baselined),
         "over_declared": sorted(s.over_declared),
         "mismatch": s.mismatch,
+        "secret_egress": [
+            {
+                "vector": e.vector,
+                "secret": e.secret,
+                "file": _rel(e.file, root),
+                "line": e.line_no,
+                "text": e.line,
+            }
+            for e in s.egress
+        ],
         "evidence": [
             {
                 "capability": e.capability,
@@ -63,7 +73,9 @@ def _print_text(result: PackResult, root: Path, show_evidence: bool) -> None:
     print()
 
     for s in sorted(result.skills, key=lambda r: (not r.mismatch, r.slug)):
-        if s.mismatch:
+        if s.egress:
+            badge = f"{c.red}{c.bold}SECRET EGRESS{c.reset}"
+        elif s.undeclared:
             badge = f"{c.red}MISMATCH{c.reset}"
         elif s.over_declared:
             badge = f"{c.yellow}over-declared{c.reset}"
@@ -90,6 +102,16 @@ def _print_text(result: PackResult, root: Path, show_evidence: bool) -> None:
                 print(f"        {c.dim}{e.capability}{c.reset} {loc}  {e.label}")
                 if show_evidence:
                     print(f"          {c.dim}{e.line}{c.reset}")
+        if s.egress:
+            vectors = ", ".join(sorted(s.egress_vectors))
+            print(f"      {c.red}{c.bold}secret egress:{c.reset} "
+                  f"{c.red}a secret value is sent off-box ({vectors}){c.reset}")
+            for e in s.egress:
+                loc = f"{_rel(e.file, root)}:{e.line_no}"
+                print(f"        {c.red}{e.vector}{c.reset} {loc}  "
+                      f"{c.dim}secret:{c.reset} {e.secret}")
+                if show_evidence:
+                    print(f"          {c.dim}{e.line}{c.reset}")
         if s.baselined:
             print(f"      {c.dim}baselined:{c.reset} {', '.join(sorted(s.baselined))} "
                   f"{c.dim}(accepted via baseline){c.reset}")
@@ -99,9 +121,14 @@ def _print_text(result: PackResult, root: Path, show_evidence: bool) -> None:
         print()
 
     mism = result.mismatch_count
+    egress_skills = sum(1 for s in result.skills if s.egress)
     summary_color = c.red if mism else c.green
-    print(f"{summary_color}{c.bold}{mism} mismatch(es){c.reset} "
-          f"across {len(result.skills)} skill(s).")
+    line = (f"{summary_color}{c.bold}{mism} mismatch(es){c.reset} "
+            f"across {len(result.skills)} skill(s).")
+    if egress_skills:
+        line += (f"  {c.red}{c.bold}{egress_skills} with secret egress "
+                 f"(check the bag).{c.reset}")
+    print(line)
 
 
 def main(argv: list[str] | None = None) -> int:

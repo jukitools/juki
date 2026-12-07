@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .capabilities import IMPLIES, RULES
+from .egress import EgressFinding, scan_text
 from .pack import Pack, Skill
 
 
@@ -36,10 +37,19 @@ class SkillResult:
     # file. These are reported for transparency but no longer count as a
     # mismatch, so `--strict` only fails on findings that are new.
     baselined: set[str] = field(default_factory=set)
+    # Lines where a secret-shaped value is placed into an outbound call. This is
+    # orthogonal to the capability check: a skill can declare its network use
+    # honestly and still ship a secret off-box. Any egress is a finding on its
+    # own, regardless of whether the capabilities matched.
+    egress: list[EgressFinding] = field(default_factory=list)
 
     @property
     def mismatch(self) -> bool:
-        return bool(self.undeclared)
+        return bool(self.undeclared) or bool(self.egress)
+
+    @property
+    def egress_vectors(self) -> set[str]:
+        return {e.vector for e in self.egress}
 
 
 @dataclass
@@ -56,8 +66,9 @@ class PackResult:
         return self.mismatch_count == 0
 
 
-def _scan_skill(skill: Skill) -> list[Evidence]:
+def _scan_skill(skill: Skill) -> tuple[list[Evidence], list[EgressFinding]]:
     found: list[Evidence] = []
+    egress: list[EgressFinding] = []
     for path in skill.files:
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -77,7 +88,8 @@ def _scan_skill(skill: Skill) -> list[Evidence]:
                             line=line.strip()[:200],
                         )
                     )
-    return found
+        egress.extend(scan_text(path, text))
+    return found, egress
 
 
 def _covered(declared: set[str], capability: str) -> bool:
@@ -91,7 +103,7 @@ def _covered(declared: set[str], capability: str) -> bool:
 
 
 def verify_skill(skill: Skill) -> SkillResult:
-    evidence = _scan_skill(skill)
+    evidence, egress = _scan_skill(skill)
     observed = {e.capability for e in evidence}
 
     # read_only is the absence of any risk capability; a skill that declared it
@@ -117,6 +129,7 @@ def verify_skill(skill: Skill) -> SkillResult:
         undeclared=undeclared,
         over_declared=over_declared,
         evidence=evidence,
+        egress=egress,
     )
 
 
