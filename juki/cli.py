@@ -8,6 +8,7 @@ import os
 import sys
 from pathlib import Path
 
+from .attest import attest
 from .baseline import BaselineError, apply_baseline, load_baseline, save_baseline
 from .capabilities import CAPABILITIES
 from .pack import PackError, is_remote, load_pack, materialize
@@ -152,6 +153,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--update-baseline", action="store_true",
                         help="write current findings to --baseline and exit 0 "
                              "(pins today's findings as the accepted set)")
+    parser.add_argument("--attest", action="store_true",
+                        help="emit a deterministic attestation (pack digest, "
+                             "verdict digest, attestation id) anyone can recompute")
     args = parser.parse_args(argv)
 
     if args.update_baseline and not args.baseline:
@@ -164,6 +168,9 @@ def main(argv: list[str] | None = None) -> int:
         with materialize(args.target) as local:
             pack = load_pack(local, args.subpath)
             result = verify_pack(pack)
+            # The attestation hashes the pack's files, so it must be built
+            # while the (possibly temporary) checkout is still on disk.
+            attestation = attest(pack, result) if args.attest else None
     except PackError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -176,6 +183,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wrote baseline {args.baseline}: "
               f"{pinned} finding(s) across {len(data['skills'])} skill(s)",
               file=sys.stderr)
+        return 0
+
+    # The attestation is computed from the raw verdict, before any baseline
+    # acceptance — it records what juki found, not what a local reviewer chose
+    # to accept. Emit it and exit; it is a statement, not a pass/fail gate.
+    if attestation is not None:
+        if args.json:
+            print(attestation.canonical_json())
+        else:
+            print(json.dumps(attestation.to_dict(), indent=2))
+            print(f"\nattestation id: {attestation.attestation_id}", file=sys.stderr)
+            print("recompute: juki <same-pack> --attest --json  (compare the "
+                  "attestation_id)", file=sys.stderr)
         return 0
 
     if args.baseline:

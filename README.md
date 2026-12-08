@@ -115,6 +115,50 @@ The baseline is plain JSON (`{"version": 1, "pack": ..., "skills": {slug:
 are recorded; a baselined capability that is no longer observed is ignored, and
 a capability that appears later surfaces as a fresh mismatch.
 
+## Attestations — a verdict anyone can recheck
+
+A juki verdict is only as trustworthy as the person who ran it. `--attest`
+removes that trust by emitting a **deterministic** document: anyone who scans
+the same pack with the same juki version computes the same identifiers.
+
+```bash
+python -m juki path/to/pack --attest          # human-readable
+python -m juki path/to/pack --attest --json   # canonical form to compare
+```
+
+It produces three SHA-256 digests (stdlib only, no dependencies):
+
+- `pack_digest` — over every scanned file's path and bytes, so it pins
+  *exactly which bytes* were examined. Change one character and it changes.
+- `verdict_digest` — over the canonical verdict (declared / observed /
+  undeclared / over-declared / egress vectors per skill), independent of host
+  paths or file ordering, so it pins *what juki concluded*.
+- `attestation_id` — `sha256("juki:<version>|<pack_digest>|<verdict_digest>")`,
+  the single identifier that binds a tool version to specific bytes and a
+  specific conclusion.
+
+Two people who scan the same pack get byte-identical output. A verdict one
+party publishes can be independently verified by another: recompute locally and
+compare the `attestation_id`.
+
+### On-chain registry and the $JUKI token
+
+[`contracts/JukiAttestationRegistry.sol`](contracts/JukiAttestationRegistry.sol)
+records that triple on-chain, turning a local verdict into a public, permanent
+one that anyone can look up and re-verify against the same pack.
+
+The token's job is a real one: **writing an attestation burns a fixed amount of
+$JUKI** (`burnFrom`). The token is the rail that pays for a permanent public
+verdict, and supply falls as the registry is used. No staking, no custody, no
+treasury — the only token movement is an irreversible burn the publisher
+authorizes with a prior `approve`. The owner can change the fee and hand off
+ownership; it can never move a user's funds or mint.
+
+> Status: the registry contract is written and reviewable but **not yet
+> deployed**. The CLI emits attestations today; publishing them on-chain lands
+> once the contract is audited and deployed. Nothing here claims a live
+> deployment it does not have.
+
 ## Status
 
 Early. The detection patterns and the capability taxonomy track Aeon's
