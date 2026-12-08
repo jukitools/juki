@@ -147,12 +147,15 @@ compare the `attestation_id`.
 records that triple on-chain, turning a local verdict into a public, permanent
 one that anyone can look up and re-verify against the same pack.
 
-The token's job is a real one: **writing an attestation burns a fixed amount of
-$JUKI** (`burnFrom`). The token is the rail that pays for a permanent public
-verdict, and supply falls as the registry is used. No staking, no custody, no
-treasury — the only token movement is an irreversible burn the publisher
-authorizes with a prior `approve`. The owner can change the fee and hand off
-ownership; it can never move a user's funds or mint.
+The token's job is a real one: **writing an attestation is gated by how much
+$JUKI you hold** (hold-to-use). To record a verdict on-chain an address must
+hold at least `minHolding` $JUKI. The token stays in your own wallet — it is
+never locked, staked, or custodied; holding is simply the key that opens write
+access to the shared registry. Optionally the owner can also set a per-write
+burn fee, in which case that amount is burned (`burnFrom`) as supply shrinks
+with use; with the fee at zero the utility is pure hold-to-use and costs only
+gas. No staking, no custody, no treasury — the owner can change the threshold
+and fee and hand off ownership, but can never move a user's funds or mint.
 
 > Status: the registry contract is written and reviewable but **not yet
 > deployed**. The CLI emits attestations today; publishing them on-chain lands

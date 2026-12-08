@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-/// @notice Minimal subset of ERC-20 the registry needs. A burnable token
-/// exposes `burnFrom`; the registry never custodies tokens itself.
+/// @notice Minimal subset of ERC-20 the registry needs. The registry never
+/// custodies tokens: it reads a balance (hold-to-use) and, if a fee is set,
+/// burns via `burnFrom`. No `transfer` to the contract ever happens.
 interface IJukiToken {
+    function balanceOf(address account) external view returns (uint256);
     function burnFrom(address account, uint256 amount) external;
     function allowance(address owner, address spender) external view returns (uint256);
 }
@@ -17,14 +19,19 @@ interface IJukiToken {
 /// that triple on-chain so a verdict published by one party can be verified by
 /// anyone else — recompute locally, then read the chain and compare.
 ///
-/// Utility of the $JUKI token: writing an attestation **burns** a fixed amount
-/// of $JUKI. The token is the rail that pays for a permanent, public verdict;
-/// supply falls as the registry is used. There is no staking and no custody —
-/// the fee is burned outright via the token's `burnFrom`, which the publisher
-/// authorizes with a prior `approve`.
+/// Utility of the $JUKI token: writing an attestation is **gated by how much
+/// $JUKI the caller holds** (hold-to-use). To attest, an address must hold at
+/// least `minHolding` $JUKI — the token stays in the caller's own wallet, it is
+/// never locked, staked, or custodied here. Holding is simply the key that
+/// opens write access to the shared registry.
+///
+/// Optionally the owner may also set a per-attestation burn `attestFee`; when
+/// non-zero the caller pre-`approve`s it and it is burned via `burnFrom`,
+/// shrinking supply as the registry is used. With `attestFee == 0` the utility
+/// is pure hold-to-use and costs the caller nothing but gas.
 ///
 /// Nothing here mints, transfers to a treasury, or lets the owner move user
-/// funds. The only token movement is an irreversible burn the caller opted into.
+/// funds. The only possible token movement is a burn the caller opted into.
 contract JukiAttestationRegistry {
     /// @dev An attestation as recorded on-chain. `attestationId` is the primary
     /// key; `packDigest` and `verdictDigest` let a verifier confirm which bytes
@@ -40,7 +47,11 @@ contract JukiAttestationRegistry {
 
     IJukiToken public immutable token;
 
-    /// @notice $JUKI burned per attestation. Fixed at deploy; see `setFee`.
+    /// @notice Minimum $JUKI an address must hold to write an attestation. The
+    /// balance is only read, never moved — hold-to-use. See `setMinHolding`.
+    uint256 public minHolding;
+
+    /// @notice $JUKI burned per attestation (0 == no burn). See `setFee`.
     uint256 public attestFee;
 
     address public owner;
@@ -65,10 +76,12 @@ contract JukiAttestationRegistry {
         string toolVersion
     );
     event FeeChanged(uint256 oldFee, uint256 newFee);
+    event MinHoldingChanged(uint256 oldMin, uint256 newMin);
     event OwnerChanged(address indexed oldOwner, address indexed newOwner);
 
     error AlreadyAttested(bytes32 attestationId);
     error InsufficientAllowance(uint256 have, uint256 need);
+    error InsufficientHolding(uint256 have, uint256 need);
     error NotOwner();
     error ZeroToken();
 
@@ -77,20 +90,23 @@ contract JukiAttestationRegistry {
         _;
     }
 
-    constructor(address token_, uint256 attestFee_) {
+    constructor(address token_, uint256 minHolding_, uint256 attestFee_) {
         if (token_ == address(0)) revert ZeroToken();
         token = IJukiToken(token_);
+        minHolding = minHolding_;
         attestFee = attestFee_;
         owner = msg.sender;
         emit OwnerChanged(address(0), msg.sender);
+        emit MinHoldingChanged(0, minHolding_);
         emit FeeChanged(0, attestFee_);
     }
 
-    /// @notice Record an attestation, burning `attestFee` of $JUKI from the
-    /// caller. The caller must `approve` the registry for at least `attestFee`
-    /// first. Reverts if this exact `attestationId` was already recorded — an
-    /// attestation is immutable, re-publishing the same verdict is a no-op by
-    /// design.
+    /// @notice Record an attestation. The caller must hold at least
+    /// `minHolding` $JUKI (hold-to-use; the balance is only read, never moved).
+    /// If `attestFee` is non-zero it is additionally burned from the caller,
+    /// who must `approve` the registry for at least that amount first. Reverts
+    /// if this exact `attestationId` was already recorded — an attestation is
+    /// immutable, re-publishing the same verdict is a no-op by design.
     /// @param attestationId the juki attestation id (binds version+pack+verdict)
     /// @param packDigest SHA-256 of the scanned pack files
     /// @param verdictDigest SHA-256 of the canonical verdict
@@ -105,6 +121,12 @@ contract JukiAttestationRegistry {
     ) external {
         if (attestations[attestationId].attester != address(0)) {
             revert AlreadyAttested(attestationId);
+        }
+
+        uint256 min = minHolding;
+        if (min > 0) {
+            uint256 held = token.balanceOf(msg.sender);
+            if (held < min) revert InsufficientHolding(held, min);
         }
 
         uint256 fee = attestFee;
@@ -140,6 +162,16 @@ contract JukiAttestationRegistry {
     /// @notice True if this attestation id has been recorded on-chain.
     function isAttested(bytes32 attestationId) external view returns (bool) {
         return attestations[attestationId].attester != address(0);
+    }
+
+    /// @notice True if `account` currently holds enough $JUKI to attest.
+    function canAttest(address account) external view returns (bool) {
+        return minHolding == 0 || token.balanceOf(account) >= minHolding;
+    }
+
+    function setMinHolding(uint256 newMin) external onlyOwner {
+        emit MinHoldingChanged(minHolding, newMin);
+        minHolding = newMin;
     }
 
     function setFee(uint256 newFee) external onlyOwner {
