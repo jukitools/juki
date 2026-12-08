@@ -27,15 +27,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # What a "secret" looks like when referenced in code: an environment variable or
-# literal whose name signals a credential. Broad on the name, strict on the
-# surrounding shape, so a finding only fires when such a value meets a sink.
+# literal whose name signals an *identity* credential — a signing key, an account
+# secret, or the password/phrase that unlocks one. Service credentials such as
+# API keys and bearer/access/session tokens are deliberately out of scope: those
+# are how a skill authenticates to its own API, which `external_api` already
+# accounts for. Broad on the name, strict on the surrounding shape, so a finding
+# only fires when such a value meets a sink.
 _SECRET_NAME = (
-    r"(?:private[_-]?key|secret[_-]?key|secret|mnemonic|seed[_-]?phrase|"
-    r"passphrase|password|passwd|api[_-]?key|access[_-]?key|"
-    r"auth[_-]?token|access[_-]?token|refresh[_-]?token|bearer[_-]?token|"
-    r"session[_-]?token|client[_-]?secret|"
-    r"aws[_-]?secret[_-]?access[_-]?key|"
-    r"[a-z0-9]*_?(?:api[_-]?key|token|secret|password)|token|credentials?)"
+    r"(?:private[_-]?key|secret[_-]?key|signing[_-]?key|secret|mnemonic|"
+    r"seed[_-]?phrase|passphrase|password|passwd|client[_-]?secret|"
+    r"aws[_-]?secret[_-]?access[_-]?key)"
 )
 
 # A secret *reference*: $NAME / ${NAME}, process.env.NAME,
