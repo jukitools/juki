@@ -6,6 +6,11 @@ __pycache__/
 build/
 dist/
 
+# foundry
+contracts/out/
+contracts/cache/
+contracts/lib/
+
 # generated brand images (regenerate with site/scripts/make_assets.py)
 site/assets/
 
