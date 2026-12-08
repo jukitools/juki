@@ -130,6 +130,22 @@ class Attestation:
     mismatch_count: int
     verdict: dict
 
+    def call_args(self) -> dict:
+        """The exact arguments for JukiAttestationRegistry.attest(...).
+
+        Digests become ``0x``-prefixed bytes32; the rest pass through. These are
+        ready to paste into any wallet or script — no ABI encoding or keccak
+        selector is computed here, so there is no non-stdlib dependency and
+        nothing to get subtly wrong."""
+        return {
+            "function": "attest(bytes32,bytes32,bytes32,uint32,string)",
+            "attestationId": "0x" + self.attestation_id,
+            "packDigest": "0x" + self.pack_digest,
+            "verdictDigest": "0x" + self.verdict_digest,
+            "mismatchCount": self.mismatch_count,
+            "toolVersion": self.version,
+        }
+
     def to_dict(self) -> dict:
         return {
             "schema": "juki.attestation/1",
@@ -140,6 +156,7 @@ class Attestation:
             "attestation_id": self.attestation_id,
             "mismatch_count": self.mismatch_count,
             "verdict": self.verdict,
+            "onchain_call": self.call_args(),
         }
 
     def canonical_json(self) -> str:

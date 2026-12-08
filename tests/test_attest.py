@@ -106,3 +106,18 @@ def test_leaky_pack_attestation_records_egress():
         for v in s["egress_vectors"]
     }
     assert {"url", "header"} <= vectors
+
+
+def test_call_args_are_bytes32_prefixed_and_match_digests():
+    _, _, a = _attest(EXAMPLE)
+    call = a.call_args()
+    assert call["attestationId"] == "0x" + a.attestation_id
+    assert call["packDigest"] == "0x" + a.pack_digest
+    assert call["verdictDigest"] == "0x" + a.verdict_digest
+    assert call["mismatchCount"] == a.mismatch_count
+    assert call["toolVersion"] == a.version
+    # Each bytes32 is 0x + 64 hex chars.
+    for key in ("attestationId", "packDigest", "verdictDigest"):
+        assert len(call[key]) == 66
+    # to_dict() exposes the same call block for the on-chain registry.
+    assert a.to_dict()["onchain_call"] == call
