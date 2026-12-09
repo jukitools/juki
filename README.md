@@ -85,6 +85,9 @@ python -m juki github.com/owner/some-pack        # shorthand
 # machine-readable
 python -m juki path/to/pack --json
 
+# a GitHub-ready Markdown report (paste into an issue, PR, or a note to a maintainer)
+python -m juki path/to/pack --md
+
 # a single skill directory
 python -m juki path/to/pack/skills/some-skill
 

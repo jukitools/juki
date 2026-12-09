@@ -12,6 +12,7 @@ from .attest import attest
 from .baseline import BaselineError, apply_baseline, load_baseline, save_baseline
 from .capabilities import CAPABILITIES
 from .pack import PackError, is_remote, load_pack, materialize
+from .report import render_markdown
 from .verify import PackResult, SkillResult, verify_pack
 
 
@@ -143,6 +144,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--path", dest="subpath", default=None,
                         help="subdirectory holding skills-pack.json (nested packs)")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
+    parser.add_argument("--md", action="store_true",
+                        help="emit a GitHub-ready Markdown report (paste into an "
+                             "issue, PR comment, or a note to a maintainer)")
     parser.add_argument("--evidence", action="store_true",
                         help="show the matched source line for every finding")
     parser.add_argument("--strict", action="store_true",
@@ -160,6 +164,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.update_baseline and not args.baseline:
         parser.error("--update-baseline requires --baseline FILE")
+
+    if args.json and args.md:
+        parser.error("choose one output format: --json or --md")
 
     try:
         # A remote target is cloned into a temp dir that stays alive only for
@@ -205,15 +212,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
 
+    source = args.target if is_remote(args.target) else str(root)
     if args.json:
         payload = {
             "pack": result.name,
-            "source": args.target if is_remote(args.target) else str(root),
+            "source": source,
             "taxonomy": list(CAPABILITIES),
             "mismatch_count": result.mismatch_count,
             "skills": [_result_to_dict(s, root) for s in result.skills],
         }
         print(json.dumps(payload, indent=2))
+    elif args.md:
+        print(render_markdown(result, root, source), end="")
     else:
         _print_text(result, root, args.evidence)
 
