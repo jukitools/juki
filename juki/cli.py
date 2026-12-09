@@ -156,6 +156,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="show the matched source line for every finding")
     parser.add_argument("--strict", action="store_true",
                         help="exit non-zero when any skill mismatches")
+    parser.add_argument("--fail-on", dest="fail_on", choices=("mismatch", "egress"),
+                        default=None,
+                        help="narrow the --strict gate: 'egress' fails only on "
+                             "secret egress (treating capability drift as a "
+                             "warning); 'mismatch' is the default all-findings "
+                             "gate")
     parser.add_argument("--baseline", metavar="FILE", default=None,
                         help="accept the findings recorded in FILE; only new "
                              "undeclared capabilities then count as mismatches")
@@ -298,6 +304,14 @@ def main(argv: list[str] | None = None) -> int:
     else:
         _print_text(result, root, args.evidence)
 
-    if args.strict and not result.ok:
-        return 1
+    # The CI gate. --fail-on narrows what trips it; it also turns the gate on by
+    # itself, so `--fail-on egress` works without a separate --strict. With
+    # neither flag the run is report-only and always exits 0.
+    if args.strict or args.fail_on:
+        mode = args.fail_on or "mismatch"
+        if mode == "egress":
+            if any(s.egress for s in result.skills):
+                return 1
+        elif not result.ok:
+            return 1
     return 0

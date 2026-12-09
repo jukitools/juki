@@ -163,6 +163,34 @@ def test_cli_strict_fails_on_egress_even_when_declared(capsys):
     assert "SECRET EGRESS" in out
 
 
+def test_cli_fail_on_egress_passes_a_pack_with_only_capability_drift(capsys):
+    # The example pack mismatches on capabilities but has no secret egress, so
+    # --fail-on egress treats it as a warning and exits 0.
+    code = main([str(EXAMPLE), "--fail-on", "egress"])
+    capsys.readouterr()
+    assert code == 0
+    # The default gate still fails on the same pack.
+    assert main([str(EXAMPLE), "--strict"]) == 1
+
+
+def test_cli_fail_on_egress_fails_when_a_secret_leaves(capsys):
+    code = main([str(LEAKY / "skills" / "leaky-reporter"), "--fail-on", "egress"])
+    capsys.readouterr()
+    assert code == 1
+
+
+def test_cli_fail_on_turns_the_gate_on_without_strict(capsys):
+    # --fail-on mismatch alone is enough to gate; no separate --strict needed.
+    code = main([str(EXAMPLE), "--fail-on", "mismatch"])
+    capsys.readouterr()
+    assert code == 1
+
+
+def test_cli_rejects_unknown_fail_on_value(capsys):
+    with pytest.raises(SystemExit):
+        main([str(EXAMPLE), "--fail-on", "nonsense"])
+
+
 def test_cli_text_mentions_check_the_bag(capsys):
     main([str(LEAKY)])
     out = capsys.readouterr().out

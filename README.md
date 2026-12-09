@@ -96,9 +96,24 @@ python -m juki path/to/pack/skills/some-skill
 
 # non-zero exit when any skill mismatches (for CI)
 python -m juki path/to/pack --strict
+
+# gate only on secret egress; treat capability drift as a warning
+python -m juki path/to/pack --fail-on egress
 ```
 
 `--json`, `--md`, and `--sarif` are mutually exclusive output formats.
+
+### Narrowing the CI gate
+
+`--strict` fails on any finding. `--fail-on` narrows what trips the gate so a
+pipeline can block on the critical case while still surfacing the rest:
+
+- `--fail-on egress` fails only when a secret reaches an outbound call;
+  capability drift is reported but does not fail the build.
+- `--fail-on mismatch` is the default all-findings gate (same as `--strict`),
+  and turns the gate on by itself — no separate `--strict` needed.
+
+With neither flag the run is report-only and always exits 0.
 
 ### SARIF for code scanning
 
