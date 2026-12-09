@@ -12,6 +12,7 @@ from . import __version__
 from .attest import attest, verify_attestation
 from .baseline import BaselineError, apply_baseline, load_baseline, save_baseline
 from .capabilities import CAPABILITIES
+from .config import ConfigError, DEFAULT_CONFIG_NAME, discover_defaults
 from .pack import PackError, is_remote, load_pack, materialize
 from .report import render_markdown
 from .sarif import render_sarif
@@ -175,6 +176,24 @@ def main(argv: list[str] | None = None) -> int:
                         help="recheck a claimed attestation (from --attest) "
                              "against a fresh scan of this pack; exit non-zero "
                              "if any digest differs")
+    parser.add_argument("--config", metavar="FILE", default=None,
+                        help=f"read default flags from FILE (JSON); without it, "
+                             f"./{DEFAULT_CONFIG_NAME} is used if present. "
+                             f"command-line flags always override the file")
+    parser.add_argument("--no-config", dest="no_config", action="store_true",
+                        help=f"ignore any ./{DEFAULT_CONFIG_NAME} and do not load "
+                             f"a config file")
+
+    # Config sets *defaults*; explicit command-line flags must still win. Peek at
+    # --config / --no-config first, fold the file's values in as parser defaults,
+    # then parse for real so anything on argv overrides the file.
+    pre, _ = parser.parse_known_args(argv)
+    try:
+        defaults = discover_defaults(pre.config, pre.no_config)
+    except ConfigError as exc:
+        parser.error(str(exc))
+    if defaults:
+        parser.set_defaults(**defaults)
     args = parser.parse_args(argv)
 
     if args.update_baseline and not args.baseline:

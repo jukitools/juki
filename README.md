@@ -115,6 +115,30 @@ pipeline can block on the critical case while still surfacing the rest:
 
 With neither flag the run is report-only and always exits 0.
 
+### Project config (`.juki.json`)
+
+A repo that scans the same pack the same way every run can record its policy
+once in a `.juki.json` file instead of retyping flags. juki reads it from the
+current directory automatically (or from `--config FILE`), and a command-line
+flag always overrides the file.
+
+```json
+{
+  "path": "skills",
+  "strict": true,
+  "fail_on": "egress",
+  "evidence": true,
+  "baseline": "juki-baseline.json"
+}
+```
+
+Only project-policy settings are configurable: `path`, `strict`, `fail_on`,
+`evidence`, and `baseline`. Output formats (`--json`, `--md`, `--sarif`) are
+per-invocation, so they stay command-line only. An unknown key is an error, not
+a silent no-op, so a typo surfaces. Use `--no-config` to ignore the file for a
+single run, or `--config FILE` to point at an explicit one (a missing explicit
+file is an error).
+
 ### SARIF for code scanning
 
 `--sarif` emits SARIF 2.1.0, the format GitHub code scanning ingests. Upload it
