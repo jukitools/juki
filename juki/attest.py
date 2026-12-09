@@ -206,3 +206,100 @@ def attest(pack: Pack, result: PackResult) -> Attestation:
         mismatch_count=result.mismatch_count,
         verdict=canonical_verdict(result),
     )
+
+
+@dataclass(frozen=True)
+class VerifyReport:
+    """The result of rechecking a claimed attestation against a fresh scan.
+
+    ``match`` is true only when every digest the claim carried equals the one
+    recomputed locally. Each ``*_match`` field isolates which part diverged so
+    a mismatch points at *why*: different bytes (pack), different conclusion
+    (verdict), or a different tool version (which changes the id alone)."""
+
+    match: bool
+    recomputed: Attestation
+    claimed_version: str | None
+    claimed_pack_digest: str | None
+    claimed_verdict_digest: str | None
+    claimed_attestation_id: str | None
+    version_match: bool
+    pack_match: bool
+    verdict_match: bool
+    id_match: bool
+
+    def reasons(self) -> list[str]:
+        """Human-readable lines explaining any divergence; empty when it
+        matches. Each line names the field, the claimed value, and the value
+        recomputed from the pack on disk."""
+        out: list[str] = []
+        if not self.version_match:
+            out.append(
+                f"tool version differs: claim {self.claimed_version!r} "
+                f"vs local {self.recomputed.version!r} (ids will not match)"
+            )
+        if not self.pack_match:
+            out.append(
+                f"pack_digest differs: the scanned bytes are not the ones the "
+                f"claim covered\n  claimed:    {self.claimed_pack_digest}\n"
+                f"  recomputed: {self.recomputed.pack_digest}"
+            )
+        if not self.verdict_match:
+            out.append(
+                f"verdict_digest differs: juki reaches a different conclusion "
+                f"on these bytes\n  claimed:    {self.claimed_verdict_digest}\n"
+                f"  recomputed: {self.recomputed.verdict_digest}"
+            )
+        if not self.id_match and self.pack_match and self.verdict_match:
+            out.append(
+                f"attestation_id differs despite matching digests (tool "
+                f"version)\n  claimed:    {self.claimed_attestation_id}\n"
+                f"  recomputed: {self.recomputed.attestation_id}"
+            )
+        return out
+
+
+def _claimed_str(claim: dict, *keys: str) -> str | None:
+    """Pull a nested string field from a claimed attestation dict, tolerating
+    either the flat schema (``attestation_id``) or the ``tool`` block
+    (``tool.version``). Returns None when absent, so a partial document still
+    reports whatever it did carry rather than raising."""
+    cur: object = claim
+    for k in keys:
+        if not isinstance(cur, dict) or k not in cur:
+            return None
+        cur = cur[k]
+    return cur if isinstance(cur, str) else None
+
+
+def verify_attestation(pack: Pack, result: PackResult, claim: dict) -> VerifyReport:
+    """Recompute an attestation from ``pack``/``result`` and compare it to a
+    ``claim`` someone handed over.
+
+    The claim is read defensively: any missing field simply counts as a
+    mismatch for that field rather than an error, so a truncated or hand-edited
+    document fails closed instead of crashing. A field the claim omits entirely
+    cannot match, because there is nothing to agree with."""
+    fresh = attest(pack, result)
+    c_version = _claimed_str(claim, "tool", "version") or _claimed_str(claim, "version")
+    c_pack = _claimed_str(claim, "pack_digest")
+    c_verdict = _claimed_str(claim, "verdict_digest")
+    c_id = _claimed_str(claim, "attestation_id")
+
+    version_match = c_version == fresh.version
+    pack_match = c_pack == fresh.pack_digest
+    verdict_match = c_verdict == fresh.verdict_digest
+    id_match = c_id == fresh.attestation_id
+
+    return VerifyReport(
+        match=version_match and pack_match and verdict_match and id_match,
+        recomputed=fresh,
+        claimed_version=c_version,
+        claimed_pack_digest=c_pack,
+        claimed_verdict_digest=c_verdict,
+        claimed_attestation_id=c_id,
+        version_match=version_match,
+        pack_match=pack_match,
+        verdict_match=verdict_match,
+        id_match=id_match,
+    )

@@ -141,8 +141,20 @@ It produces three SHA-256 digests (stdlib only, no dependencies):
   specific conclusion.
 
 Two people who scan the same pack get byte-identical output. A verdict one
-party publishes can be independently verified by another: recompute locally and
-compare the `attestation_id`.
+party publishes can be independently verified by another. `--verify` does that
+recheck in one step: feed it the attestation someone handed you and it rescans
+the pack, recomputes the digests, and reports whether they match.
+
+```bash
+python -m juki path/to/pack --attest --json > claim.json
+python -m juki path/to/pack --verify claim.json   # VERIFIED, or MISMATCH + why
+```
+
+It exits 0 on a match and 1 on any divergence, naming which part differed:
+different bytes (`pack_digest`), a different conclusion (`verdict_digest`), or a
+different tool version. A truncated or hand-edited claim fails closed. This is
+an offline check — no chain required — so a published verdict can be rechecked
+by anyone with the pack.
 
 The attestation also carries the exact registry calls that close the loop:
 `onchain_call` is the `attest(...)` write, and `onchain_verify` is the

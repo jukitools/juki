@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from .attest import attest
+from .attest import attest, verify_attestation
 from .baseline import BaselineError, apply_baseline, load_baseline, save_baseline
 from .capabilities import CAPABILITIES
 from .pack import PackError, is_remote, load_pack, materialize
@@ -160,6 +160,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--attest", action="store_true",
                         help="emit a deterministic attestation (pack digest, "
                              "verdict digest, attestation id) anyone can recompute")
+    parser.add_argument("--verify", metavar="FILE", default=None,
+                        help="recheck a claimed attestation (from --attest) "
+                             "against a fresh scan of this pack; exit non-zero "
+                             "if any digest differs")
     args = parser.parse_args(argv)
 
     if args.update_baseline and not args.baseline:
@@ -167,6 +171,26 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.json and args.md:
         parser.error("choose one output format: --json or --md")
+
+    if args.verify and args.attest:
+        parser.error("--verify rechecks an existing attestation; do not combine "
+                     "it with --attest")
+
+    claim = None
+    if args.verify:
+        try:
+            with open(args.verify, encoding="utf-8") as fh:
+                claim = json.load(fh)
+        except OSError as exc:
+            print(f"error: cannot read --verify file: {exc}", file=sys.stderr)
+            return 2
+        except json.JSONDecodeError as exc:
+            print(f"error: --verify file is not valid JSON: {exc}", file=sys.stderr)
+            return 2
+        if not isinstance(claim, dict):
+            print("error: --verify file must be a JSON object (an attestation)",
+                  file=sys.stderr)
+            return 2
 
     try:
         # A remote target is cloned into a temp dir that stays alive only for
@@ -178,6 +202,10 @@ def main(argv: list[str] | None = None) -> int:
             # The attestation hashes the pack's files, so it must be built
             # while the (possibly temporary) checkout is still on disk.
             attestation = attest(pack, result) if args.attest else None
+            verification = (
+                verify_attestation(pack, result, claim)
+                if claim is not None else None
+            )
     except PackError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -191,6 +219,40 @@ def main(argv: list[str] | None = None) -> int:
               f"{pinned} finding(s) across {len(data['skills'])} skill(s)",
               file=sys.stderr)
         return 0
+
+    # Rechecking a claimed attestation: recompute from this pack and compare.
+    # It is a pass/fail gate by nature, so it always drives the exit code.
+    if verification is not None:
+        if args.json:
+            print(json.dumps({
+                "match": verification.match,
+                "claimed": {
+                    "version": verification.claimed_version,
+                    "pack_digest": verification.claimed_pack_digest,
+                    "verdict_digest": verification.claimed_verdict_digest,
+                    "attestation_id": verification.claimed_attestation_id,
+                },
+                "recomputed": {
+                    "version": verification.recomputed.version,
+                    "pack_digest": verification.recomputed.pack_digest,
+                    "verdict_digest": verification.recomputed.verdict_digest,
+                    "attestation_id": verification.recomputed.attestation_id,
+                },
+                "reasons": verification.reasons(),
+            }, indent=2))
+        else:
+            c = _C(_supports_color())
+            if verification.match:
+                print(f"{c.green}{c.bold}VERIFIED{c.reset}  the claim matches a "
+                      f"fresh scan of this pack")
+                print(f"  {c.dim}attestation id:{c.reset} "
+                      f"{verification.recomputed.attestation_id}")
+            else:
+                print(f"{c.red}{c.bold}MISMATCH{c.reset}  the claim does not "
+                      f"match this pack")
+                for reason in verification.reasons():
+                    print(f"  {c.red}-{c.reset} {reason}")
+        return 0 if verification.match else 1
 
     # The attestation is computed from the raw verdict, before any baseline
     # acceptance — it records what juki found, not what a local reviewer chose
