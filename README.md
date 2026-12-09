@@ -144,6 +144,12 @@ Two people who scan the same pack get byte-identical output. A verdict one
 party publishes can be independently verified by another: recompute locally and
 compare the `attestation_id`.
 
+The attestation also carries the exact registry calls that close the loop:
+`onchain_call` is the `attest(...)` write, and `onchain_verify` is the
+`isAttested(attestationId)` read that confirms a published verdict is on-chain
+without trusting whoever handed you the document. A holder can check the
+hold-to-use gate up front with `canAttest(address)` before writing.
+
 ### On-chain registry and the $JUKI token
 
 [`contracts/JukiAttestationRegistry.sol`](contracts/JukiAttestationRegistry.sol)

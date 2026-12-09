@@ -146,6 +146,34 @@ class Attestation:
             "toolVersion": self.version,
         }
 
+    def verify_call(self) -> dict:
+        """The read-only call that checks whether this exact attestation is
+        already recorded on-chain: ``isAttested(attestationId) -> bool``.
+
+        Completes the loop the token gates — ``call_args`` writes a verdict,
+        this reads it back so a third party can confirm it is published without
+        trusting whoever handed them the document."""
+        return {
+            "function": "isAttested(bytes32)",
+            "attestationId": "0x" + self.attestation_id,
+            "returns": "bool (true once this verdict is on-chain)",
+        }
+
+    @staticmethod
+    def holding_check_call(account: str) -> dict:
+        """The read-only call that checks whether ``account`` holds enough
+        $JUKI to write an attestation: ``canAttest(address) -> bool``.
+
+        A holder can call this before attempting to attest, so the hold-to-use
+        gate is a thing you can check up front rather than discover on a revert.
+        ``account`` is passed through unmodified; no address validation is done
+        here (that is the chain's job)."""
+        return {
+            "function": "canAttest(address)",
+            "account": account,
+            "returns": "bool (true if the holder can write an attestation)",
+        }
+
     def to_dict(self) -> dict:
         return {
             "schema": "juki.attestation/1",
@@ -157,6 +185,7 @@ class Attestation:
             "mismatch_count": self.mismatch_count,
             "verdict": self.verdict,
             "onchain_call": self.call_args(),
+            "onchain_verify": self.verify_call(),
         }
 
     def canonical_json(self) -> str:

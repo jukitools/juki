@@ -121,3 +121,20 @@ def test_call_args_are_bytes32_prefixed_and_match_digests():
         assert len(call[key]) == 66
     # to_dict() exposes the same call block for the on-chain registry.
     assert a.to_dict()["onchain_call"] == call
+
+
+def test_verify_call_reads_back_the_same_attestation_id():
+    _, _, a = _attest(EXAMPLE)
+    vc = a.verify_call()
+    assert vc["function"] == "isAttested(bytes32)"
+    assert vc["attestationId"] == "0x" + a.attestation_id
+    # The read-back call is exposed alongside the write call in to_dict().
+    assert a.to_dict()["onchain_verify"] == vc
+
+
+def test_holding_check_call_passes_account_through():
+    _, _, a = _attest(EXAMPLE)
+    addr = "0x1234567890abcdef1234567890abcdef12345678"
+    hc = a.holding_check_call(addr)
+    assert hc["function"] == "canAttest(address)"
+    assert hc["account"] == addr
