@@ -223,10 +223,22 @@ class VerifyReport:
     claimed_pack_digest: str | None
     claimed_verdict_digest: str | None
     claimed_attestation_id: str | None
+    claimed_verdict: dict | None
     version_match: bool
     pack_match: bool
     verdict_match: bool
     id_match: bool
+
+    def verdict_diff(self) -> list[str]:
+        """Per-skill lines describing how the claimed verdict differs from the
+        recomputed one, empty when they agree or the claim carried no verdict.
+
+        The verdict digest only says *that* a conclusion changed; this says
+        *which skill and which capability set* moved, so a mismatch is
+        actionable rather than a pair of opaque hashes."""
+        if self.claimed_verdict is None or self.verdict_match:
+            return []
+        return _diff_verdicts(self.claimed_verdict, self.recomputed.verdict)
 
     def reasons(self) -> list[str]:
         """Human-readable lines explaining any divergence; empty when it
@@ -245,11 +257,14 @@ class VerifyReport:
                 f"  recomputed: {self.recomputed.pack_digest}"
             )
         if not self.verdict_match:
-            out.append(
+            line = (
                 f"verdict_digest differs: juki reaches a different conclusion "
                 f"on these bytes\n  claimed:    {self.claimed_verdict_digest}\n"
                 f"  recomputed: {self.recomputed.verdict_digest}"
             )
+            for d in self.verdict_diff():
+                line += f"\n  {d}"
+            out.append(line)
         if not self.id_match and self.pack_match and self.verdict_match:
             out.append(
                 f"attestation_id differs despite matching digests (tool "
@@ -272,6 +287,49 @@ def _claimed_str(claim: dict, *keys: str) -> str | None:
     return cur if isinstance(cur, str) else None
 
 
+def _verdict_skills(verdict: dict) -> dict[str, dict]:
+    """Index a verdict's skills by slug, tolerating a malformed claim: a
+    missing or non-list ``skills`` yields an empty map, and entries without a
+    string slug are skipped rather than raising."""
+    out: dict[str, dict] = {}
+    skills = verdict.get("skills") if isinstance(verdict, dict) else None
+    if not isinstance(skills, list):
+        return out
+    for s in skills:
+        if isinstance(s, dict) and isinstance(s.get("slug"), str):
+            out[s["slug"]] = s
+    return out
+
+
+def _diff_verdicts(claimed: dict, recomputed: dict) -> list[str]:
+    """Describe, per skill, how two verdicts differ.
+
+    Reports skills the claim had but a fresh scan does not (and vice versa),
+    and for shared skills the capability fields that changed. Each field is
+    compared as a set so ordering never registers as a difference."""
+    out: list[str] = []
+    ca = _verdict_skills(claimed)
+    re = _verdict_skills(recomputed)
+
+    for slug in sorted(set(re) - set(ca)):
+        out.append(f"skill '{slug}': present now, absent in the claim")
+    for slug in sorted(set(ca) - set(re)):
+        out.append(f"skill '{slug}': in the claim, absent now")
+
+    fields = ("declared", "observed", "undeclared", "over_declared", "egress_vectors")
+    for slug in sorted(set(ca) & set(re)):
+        for field in fields:
+            c_set = set(ca[slug].get(field, []) or [])
+            r_set = set(re[slug].get(field, []) or [])
+            if c_set != r_set:
+                added = ", ".join(sorted(r_set - c_set)) or "-"
+                removed = ", ".join(sorted(c_set - r_set)) or "-"
+                out.append(
+                    f"skill '{slug}' {field}: +[{added}] -[{removed}]"
+                )
+    return out
+
+
 def verify_attestation(pack: Pack, result: PackResult, claim: dict) -> VerifyReport:
     """Recompute an attestation from ``pack``/``result`` and compare it to a
     ``claim`` someone handed over.
@@ -285,6 +343,7 @@ def verify_attestation(pack: Pack, result: PackResult, claim: dict) -> VerifyRep
     c_pack = _claimed_str(claim, "pack_digest")
     c_verdict = _claimed_str(claim, "verdict_digest")
     c_id = _claimed_str(claim, "attestation_id")
+    c_verdict_body = claim.get("verdict") if isinstance(claim.get("verdict"), dict) else None
 
     version_match = c_version == fresh.version
     pack_match = c_pack == fresh.pack_digest
@@ -298,6 +357,7 @@ def verify_attestation(pack: Pack, result: PackResult, claim: dict) -> VerifyRep
         claimed_pack_digest=c_pack,
         claimed_verdict_digest=c_verdict,
         claimed_attestation_id=c_id,
+        claimed_verdict=c_verdict_body,
         version_match=version_match,
         pack_match=pack_match,
         verdict_match=verdict_match,

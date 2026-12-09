@@ -238,6 +238,7 @@ def main(argv: list[str] | None = None) -> int:
                     "verdict_digest": verification.recomputed.verdict_digest,
                     "attestation_id": verification.recomputed.attestation_id,
                 },
+                "verdict_diff": verification.verdict_diff(),
                 "reasons": verification.reasons(),
             }, indent=2))
         else:

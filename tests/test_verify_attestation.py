@@ -53,6 +53,37 @@ def test_verify_detects_a_tampered_verdict():
     assert not report.verdict_match
 
 
+def test_verdict_diff_points_at_the_changed_skill():
+    # Tamper with one skill's undeclared set in the claim; the diff must name
+    # that skill and the field that moved.
+    claim = copy.deepcopy(_claim(EXAMPLE))
+    claim["verdict_digest"] = "0" * 64  # force a verdict mismatch
+    target = next(s for s in claim["verdict"]["skills"] if s["undeclared"])
+    slug = target["slug"]
+    target["undeclared"] = []
+    pack = load_pack(EXAMPLE)
+    report = verify_attestation(pack, verify_pack(pack), claim)
+    diff = report.verdict_diff()
+    assert any(slug in line and "undeclared" in line for line in diff)
+
+
+def test_verdict_diff_empty_when_verdict_matches():
+    pack = load_pack(EXAMPLE)
+    result = verify_pack(pack)
+    report = verify_attestation(pack, result, _claim(EXAMPLE))
+    assert report.verdict_diff() == []
+
+
+def test_verdict_diff_reports_a_missing_skill():
+    claim = copy.deepcopy(_claim(EXAMPLE))
+    claim["verdict_digest"] = "0" * 64
+    dropped = claim["verdict"]["skills"].pop()["slug"]
+    pack = load_pack(EXAMPLE)
+    report = verify_attestation(pack, verify_pack(pack), claim)
+    assert any(dropped in line and "present now" in line
+               for line in report.verdict_diff())
+
+
 def test_verify_handles_missing_fields():
     # A truncated document fails closed rather than crashing.
     pack = load_pack(EXAMPLE)

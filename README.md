@@ -152,9 +152,12 @@ python -m juki path/to/pack --verify claim.json   # VERIFIED, or MISMATCH + why
 
 It exits 0 on a match and 1 on any divergence, naming which part differed:
 different bytes (`pack_digest`), a different conclusion (`verdict_digest`), or a
-different tool version. A truncated or hand-edited claim fails closed. This is
-an offline check — no chain required — so a published verdict can be rechecked
-by anyone with the pack.
+different tool version. When the verdict differs it also prints a per-skill
+diff, so a mismatch names the skill and the capability field that moved
+(`skill 'honest-reader' egress_vectors: +[near-network] -[-]`) instead of two
+opaque hashes. A truncated or hand-edited claim fails closed. This is an
+offline check — no chain required — so a published verdict can be rechecked by
+anyone with the pack.
 
 The attestation also carries the exact registry calls that close the loop:
 `onchain_call` is the `attest(...)` write, and `onchain_verify` is the
