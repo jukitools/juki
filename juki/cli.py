@@ -8,11 +8,13 @@ import os
 import sys
 from pathlib import Path
 
+from . import __version__
 from .attest import attest, verify_attestation
 from .baseline import BaselineError, apply_baseline, load_baseline, save_baseline
 from .capabilities import CAPABILITIES
 from .pack import PackError, is_remote, load_pack, materialize
 from .report import render_markdown
+from .sarif import render_sarif
 from .verify import PackResult, SkillResult, verify_pack
 
 
@@ -147,6 +149,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--md", action="store_true",
                         help="emit a GitHub-ready Markdown report (paste into an "
                              "issue, PR comment, or a note to a maintainer)")
+    parser.add_argument("--sarif", action="store_true",
+                        help="emit SARIF 2.1.0 for GitHub code scanning (each "
+                             "finding becomes an inline PR annotation)")
     parser.add_argument("--evidence", action="store_true",
                         help="show the matched source line for every finding")
     parser.add_argument("--strict", action="store_true",
@@ -169,8 +174,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.update_baseline and not args.baseline:
         parser.error("--update-baseline requires --baseline FILE")
 
-    if args.json and args.md:
-        parser.error("choose one output format: --json or --md")
+    fmt_flags = [f for f in (args.json, args.md, args.sarif) if f]
+    if len(fmt_flags) > 1:
+        parser.error("choose one output format: --json, --md, or --sarif")
 
     if args.verify and args.attest:
         parser.error("--verify rechecks an existing attestation; do not combine "
@@ -287,6 +293,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(payload, indent=2))
     elif args.md:
         print(render_markdown(result, root, source), end="")
+    elif args.sarif:
+        print(render_sarif(result, root, __version__))
     else:
         _print_text(result, root, args.evidence)
 

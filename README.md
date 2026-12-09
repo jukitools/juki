@@ -88,11 +88,33 @@ python -m juki path/to/pack --json
 # a GitHub-ready Markdown report (paste into an issue, PR, or a note to a maintainer)
 python -m juki path/to/pack --md
 
+# SARIF 2.1.0 for GitHub code scanning (each finding becomes an inline PR annotation)
+python -m juki path/to/pack --sarif
+
 # a single skill directory
 python -m juki path/to/pack/skills/some-skill
 
 # non-zero exit when any skill mismatches (for CI)
 python -m juki path/to/pack --strict
+```
+
+`--json`, `--md`, and `--sarif` are mutually exclusive output formats.
+
+### SARIF for code scanning
+
+`--sarif` emits SARIF 2.1.0, the format GitHub code scanning ingests. Upload it
+and every finding lands as an inline annotation on the exact `file:line` in the
+pull request. Two rules are reported: `juki/undeclared-capability` (a skill does
+something riskier than it declared, `warning`) and `juki/secret-egress` (a
+secret-shaped value reaches an outbound call, `error`). The output is
+deterministic, so two runs of the same pack produce byte-identical SARIF.
+
+```yaml
+# .github/workflows/juki.yml
+- run: python -m juki path/to/pack --sarif > juki.sarif
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: juki.sarif
 ```
 
 Remote targets are cloned shallowly into a temporary directory that is removed
