@@ -18,13 +18,14 @@ operator was told about either).
 from __future__ import annotations
 
 import contextlib
+import fnmatch
 import json
 import os
 import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -221,8 +222,33 @@ def _load_skill(slug: str, directory: Path, declared: set[str]) -> Skill:
     )
 
 
-def load_pack(target: str | Path, subpath: str | None = None) -> Pack:
-    """Load a pack directory, a `--path` subdir of one, or a single skill dir."""
+def _apply_ignore(pack: Pack, ignore: Sequence[str] | None) -> Pack:
+    """Drop skills whose slug matches any ignore glob (case-insensitive).
+
+    Useful for example or vendored skills a maintainer does not want scanned.
+    Patterns are shell globs matched against the slug, e.g. `example-*`,
+    `vendor/*`, `*-demo`.
+    """
+    if not ignore:
+        return pack
+    patterns = [p for p in ignore if p]
+    if not patterns:
+        return pack
+    kept = [
+        s for s in pack.skills
+        if not any(fnmatch.fnmatch(s.slug.lower(), p.lower()) for p in patterns)
+    ]
+    pack.skills = kept
+    return pack
+
+
+def load_pack(target: str | Path, subpath: str | None = None,
+              ignore: Sequence[str] | None = None) -> Pack:
+    """Load a pack directory, a `--path` subdir of one, or a single skill dir.
+
+    `ignore` is an optional list of slug globs; matching skills are dropped
+    before verification.
+    """
     root = Path(target).expanduser().resolve()
     if not root.exists():
         raise PackError(f"path does not exist: {root}")
@@ -232,29 +258,34 @@ def load_pack(target: str | Path, subpath: str | None = None) -> Pack:
         base = root / subpath
         manifest_path = base / "skills-pack.json"
         if manifest_path.is_file():
-            return _load_from_manifest(root, base, manifest_path)
+            return _apply_ignore(_load_from_manifest(root, base, manifest_path), ignore)
         # A --path aimed directly at a single skill directory.
         if (base / "SKILL.md").is_file():
             skill = _load_skill(base.name, base, set())
-            return Pack(name=base.name, root=root, skills=[skill], has_manifest=False)
-        return _load_fallback(root, base)
+            return _apply_ignore(
+                Pack(name=base.name, root=root, skills=[skill], has_manifest=False),
+                ignore)
+        return _apply_ignore(_load_fallback(root, base), ignore)
 
     # No --path: packs commonly live under an `aeon/` subdir. Honour a manifest
     # there (or at the root) before treating the target as a single skill.
     for base in (root, root / "aeon"):
         if (base / "skills-pack.json").is_file():
-            return _load_from_manifest(root, base, base / "skills-pack.json")
+            return _apply_ignore(
+                _load_from_manifest(root, base, base / "skills-pack.json"), ignore)
 
     # A single skill directory passed directly.
     if (root / "SKILL.md").is_file():
         skill = _load_skill(root.name, root, set())
-        return Pack(name=root.name, root=root, skills=[skill], has_manifest=False)
+        return _apply_ignore(
+            Pack(name=root.name, root=root, skills=[skill], has_manifest=False),
+            ignore)
 
     for base in (root, root / "aeon"):
         if (base / "skills").is_dir():
-            return _load_fallback(root, base)
+            return _apply_ignore(_load_fallback(root, base), ignore)
 
-    return _load_fallback(root, root)
+    return _apply_ignore(_load_fallback(root, root), ignore)
 
 
 def _load_from_manifest(root: Path, base: Path, manifest_path: Path) -> Pack:

@@ -23,6 +23,27 @@ def results():
     return {s.slug: s for s in result.skills}
 
 
+def test_ignore_drops_matching_skills_by_glob():
+    pack = load_pack(FIXTURE, ignore=["secret-*", "quiet-*"])
+    slugs = {s.slug for s in pack.skills}
+    assert slugs == {"honest-reader", "over-declarer"}
+
+
+def test_ignore_is_case_insensitive():
+    pack = load_pack(FIXTURE, ignore=["SECRET-POSTER"])
+    assert "secret-poster" not in {s.slug for s in pack.skills}
+
+
+def test_ignore_none_keeps_every_skill():
+    pack = load_pack(FIXTURE, ignore=None)
+    assert len(pack.skills) == 4
+
+
+def test_ignore_empty_patterns_are_noops():
+    pack = load_pack(FIXTURE, ignore=["", None])  # type: ignore[list-item]
+    assert len(pack.skills) == 4
+
+
 def test_pack_loads_all_skills(results):
     assert set(results) == {
         "honest-reader",

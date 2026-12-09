@@ -64,6 +64,14 @@ def test_output_format_keys_are_not_configurable():
             config_defaults({key: True})
 
 
+def test_ignore_must_be_a_list_of_strings():
+    assert config_defaults({"ignore": ["a-*", "b"]}) == {"ignore": ["a-*", "b"]}
+    for bad in ("x", ["ok", 3], ["ok", ""]):
+        with pytest.raises(ConfigError) as exc:
+            config_defaults({"ignore": bad})
+        assert "list of non-empty strings" in str(exc.value)
+
+
 # ---- file loading ---------------------------------------------------------
 
 
@@ -186,3 +194,23 @@ def test_cli_missing_explicit_config_errors(pack_dir, capsys):
         main([str(pack_dir), "--config", str(pack_dir / "nope.json")])
     assert exc.value.code == 2
     assert "cannot read config" in capsys.readouterr().err
+
+
+def test_cli_ignore_flag_skips_mismatching_skills(pack_dir, capsys):
+    # The two mismatching skills are ignored, so --strict passes.
+    code = main([str(pack_dir), "--strict",
+                 "--ignore", "secret-*", "--ignore", "quiet-*"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "2 skill(s)" in out
+
+
+def test_cli_config_ignore_combines_with_cli_ignore(monkeypatch, pack_dir, capsys):
+    (pack_dir.parent / ".juki.json").write_text(
+        '{"ignore": ["secret-*"], "strict": true}', encoding="utf-8")
+    monkeypatch.chdir(pack_dir.parent)
+    # config ignores secret-*, CLI adds quiet-*; both drop, strict then passes.
+    code = main(["pack", "--ignore", "quiet-*"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "2 skill(s)" in out

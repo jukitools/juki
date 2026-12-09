@@ -183,6 +183,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-config", dest="no_config", action="store_true",
                         help=f"ignore any ./{DEFAULT_CONFIG_NAME} and do not load "
                              f"a config file")
+    parser.add_argument("--ignore", metavar="GLOB", action="append", default=None,
+                        help="skip skills whose slug matches GLOB (repeatable), "
+                             "e.g. --ignore 'example-*' --ignore '*-demo'")
 
     # Config sets *defaults*; explicit command-line flags must still win. Peek at
     # --config / --no-config first, fold the file's values in as parser defaults,
@@ -228,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
         # the duration of this block — the scan reads files, so load + verify
         # + print all happen before materialize() cleans up.
         with materialize(args.target) as local:
-            pack = load_pack(local, args.subpath)
+            pack = load_pack(local, args.subpath, args.ignore)
             result = verify_pack(pack)
             # The attestation hashes the pack's files, so it must be built
             # while the (possibly temporary) checkout is still on disk.

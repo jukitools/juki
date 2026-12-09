@@ -46,12 +46,21 @@ def _as_fail_on(key: str, value: object) -> str:
     return value
 
 
+def _as_str_list(key: str, value: object) -> list:
+    if not isinstance(value, list) or not all(
+        isinstance(v, str) and v for v in value
+    ):
+        raise ConfigError(f"'{key}' must be a list of non-empty strings")
+    return list(value)
+
+
 _SCHEMA = {
     "path": ("subpath", _as_str),
     "strict": ("strict", _as_bool),
     "fail_on": ("fail_on", _as_fail_on),
     "evidence": ("evidence", _as_bool),
     "baseline": ("baseline", _as_str),
+    "ignore": ("ignore", _as_str_list),
 }
 
 
