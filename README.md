@@ -91,6 +91,9 @@ python -m juki path/to/pack --md
 # SARIF 2.1.0 for GitHub code scanning (each finding becomes an inline PR annotation)
 python -m juki path/to/pack --sarif
 
+# GitHub Actions annotations on any repo (no code scanning / Advanced Security)
+python -m juki path/to/pack --github
+
 # a single skill directory
 python -m juki path/to/pack/skills/some-skill
 
@@ -101,7 +104,7 @@ python -m juki path/to/pack --strict
 python -m juki path/to/pack --fail-on egress
 ```
 
-`--json`, `--md`, and `--sarif` are mutually exclusive output formats.
+`--json`, `--md`, `--sarif`, and `--github` are mutually exclusive output formats.
 
 ### Narrowing the CI gate
 
@@ -176,6 +179,22 @@ deterministic, so two runs of the same pack produce byte-identical SARIF.
   with:
     sarif_file: juki.sarif
 ```
+
+### Inline annotations without code scanning
+
+Code scanning (the SARIF path) needs a public repo or GitHub Advanced Security.
+`--github` gets the same inline pull-request annotations on any repo by printing
+GitHub Actions workflow commands (`::warning` / `::error file=…,line=…::`) the
+runner turns into annotations. No upload step, no feature flag:
+
+```yaml
+# .github/workflows/juki.yml
+- run: python -m juki path/to/pack --github --fail-on egress
+```
+
+Undeclared capabilities annotate as `warning`, secret egress as `error`, each on
+its real `file:line`. A clean pack emits a single `::notice` so the log is not
+silent. Pair it with `--strict` or `--fail-on` to also fail the job.
 
 Remote targets are cloned shallowly into a temporary directory that is removed
 when the run finishes; nothing is left on disk.

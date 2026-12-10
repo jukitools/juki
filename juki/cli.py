@@ -13,6 +13,7 @@ from .attest import attest, verify_attestation
 from .baseline import BaselineError, apply_baseline, load_baseline, save_baseline
 from .capabilities import CAPABILITIES
 from .config import ConfigError, DEFAULT_CONFIG_NAME, discover_defaults
+from .github import render_github
 from .pack import PackError, is_remote, load_pack, materialize
 from .report import render_markdown
 from .sarif import render_sarif
@@ -153,6 +154,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sarif", action="store_true",
                         help="emit SARIF 2.1.0 for GitHub code scanning (each "
                              "finding becomes an inline PR annotation)")
+    parser.add_argument("--github", action="store_true",
+                        help="emit GitHub Actions workflow commands so each "
+                             "finding is an inline PR annotation on any repo, "
+                             "no code scanning / Advanced Security needed")
     parser.add_argument("--evidence", action="store_true",
                         help="show the matched source line for every finding")
     parser.add_argument("--strict", action="store_true",
@@ -205,9 +210,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.update_baseline and not args.baseline:
         parser.error("--update-baseline requires --baseline FILE")
 
-    fmt_flags = [f for f in (args.json, args.md, args.sarif) if f]
+    fmt_flags = [f for f in (args.json, args.md, args.sarif, args.github) if f]
     if len(fmt_flags) > 1:
-        parser.error("choose one output format: --json, --md, or --sarif")
+        parser.error("choose one output format: --json, --md, --sarif, or --github")
 
     if args.verify and args.attest:
         parser.error("--verify rechecks an existing attestation; do not combine "
@@ -326,6 +331,8 @@ def main(argv: list[str] | None = None) -> int:
         print(render_markdown(result, root, source), end="")
     elif args.sarif:
         print(render_sarif(result, root, __version__))
+    elif args.github:
+        print(render_github(result, root))
     else:
         _print_text(result, root, args.evidence)
 
