@@ -61,6 +61,7 @@ _SCHEMA = {
     "evidence": ("evidence", _as_bool),
     "baseline": ("baseline", _as_str),
     "ignore": ("ignore", _as_str_list),
+    "only": ("only", _as_str_list),
 }
 
 

@@ -72,6 +72,13 @@ def test_ignore_must_be_a_list_of_strings():
         assert "list of non-empty strings" in str(exc.value)
 
 
+def test_only_must_be_a_list_of_strings():
+    assert config_defaults({"only": ["a-*"]}) == {"only": ["a-*"]}
+    with pytest.raises(ConfigError) as exc:
+        config_defaults({"only": "a-*"})
+    assert "list of non-empty strings" in str(exc.value)
+
+
 # ---- file loading ---------------------------------------------------------
 
 
@@ -214,3 +221,10 @@ def test_cli_config_ignore_combines_with_cli_ignore(monkeypatch, pack_dir, capsy
     out = capsys.readouterr().out
     assert code == 0
     assert "2 skill(s)" in out
+
+
+def test_cli_only_flag_scans_a_subset(pack_dir, capsys):
+    code = main([str(pack_dir), "--only", "honest-*", "--strict"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "1 skill(s)" in out

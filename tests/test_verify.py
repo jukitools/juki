@@ -23,6 +23,27 @@ def results():
     return {s.slug: s for s in result.skills}
 
 
+def test_only_keeps_matching_skills_by_glob():
+    pack = load_pack(FIXTURE, only=["honest-*", "secret-*"])
+    assert {s.slug for s in pack.skills} == {"honest-reader", "secret-poster"}
+
+
+def test_only_is_case_insensitive():
+    pack = load_pack(FIXTURE, only=["HONEST-*"])
+    assert {s.slug for s in pack.skills} == {"honest-reader"}
+
+
+def test_only_matching_nothing_yields_no_skills():
+    pack = load_pack(FIXTURE, only=["does-not-exist-*"])
+    assert pack.skills == []
+
+
+def test_only_then_ignore_compose():
+    # only selects all four (*er), ignore prunes two.
+    pack = load_pack(FIXTURE, only=["*er"], ignore=["over-*", "quiet-*"])
+    assert {s.slug for s in pack.skills} == {"honest-reader", "secret-poster"}
+
+
 def test_ignore_drops_matching_skills_by_glob():
     pack = load_pack(FIXTURE, ignore=["secret-*", "quiet-*"])
     slugs = {s.slug for s in pack.skills}

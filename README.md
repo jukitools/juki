@@ -115,13 +115,20 @@ pipeline can block on the critical case while still surfacing the rest:
 
 With neither flag the run is report-only and always exits 0.
 
-### Skipping skills
+### Selecting skills
 
-`--ignore GLOB` drops skills whose slug matches a shell glob before scanning,
-for example packs that vendor example or demo skills you do not want to gate
-on. It is repeatable and case-insensitive:
+`--only GLOB` scans just the skills whose slug matches a shell glob, for
+triaging a single skill in a big pack or gating a critical subset in CI.
+`--ignore GLOB` drops the skills that match, for example packs that vendor
+example or demo skills you do not want to gate on. Both are repeatable and
+case-insensitive; when combined, `--only` selects first and `--ignore` prunes
+the selection.
 
 ```bash
+# scan only one skill
+python -m juki path/to/pack --only 'payments-*'
+
+# scan everything except vendored examples
 python -m juki path/to/pack --ignore 'example-*' --ignore '*-demo'
 ```
 
@@ -139,14 +146,16 @@ flag always overrides the file.
   "fail_on": "egress",
   "evidence": true,
   "baseline": "juki-baseline.json",
+  "only": ["payments-*"],
   "ignore": ["example-*", "*-demo"]
 }
 ```
 
 Only project-policy settings are configurable: `path`, `strict`, `fail_on`,
-`evidence`, `baseline`, and `ignore`. Output formats (`--json`, `--md`,
-`--sarif`) are per-invocation, so they stay command-line only. A config
-`ignore` list combines with any `--ignore` globs on the command line. An unknown key is an error, not
+`evidence`, `baseline`, `only`, and `ignore`. Output formats (`--json`,
+`--md`, `--sarif`) are per-invocation, so they stay command-line only. A config
+`only` / `ignore` list combines with any `--only` / `--ignore` globs on the
+command line. An unknown key is an error, not
 a silent no-op, so a typo surfaces. Use `--no-config` to ignore the file for a
 single run, or `--config FILE` to point at an explicit one (a missing explicit
 file is an error).

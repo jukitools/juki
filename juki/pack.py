@@ -222,32 +222,38 @@ def _load_skill(slug: str, directory: Path, declared: set[str]) -> Skill:
     )
 
 
-def _apply_ignore(pack: Pack, ignore: Sequence[str] | None) -> Pack:
-    """Drop skills whose slug matches any ignore glob (case-insensitive).
+def _matches_any(slug: str, patterns: Sequence[str]) -> bool:
+    low = slug.lower()
+    return any(fnmatch.fnmatch(low, p.lower()) for p in patterns)
 
-    Useful for example or vendored skills a maintainer does not want scanned.
-    Patterns are shell globs matched against the slug, e.g. `example-*`,
-    `vendor/*`, `*-demo`.
+
+def _apply_filters(pack: Pack, ignore: Sequence[str] | None,
+                   only: Sequence[str] | None) -> Pack:
+    """Narrow a pack's skills by slug globs (case-insensitive).
+
+    `only` keeps just the skills that match (for triaging or gating a subset);
+    `ignore` drops the ones that match (for example or vendored skills). When
+    both are given, `only` selects first and `ignore` prunes the selection.
+    Patterns are shell globs against the slug, e.g. `example-*`, `*-demo`.
     """
-    if not ignore:
-        return pack
-    patterns = [p for p in ignore if p]
-    if not patterns:
-        return pack
-    kept = [
-        s for s in pack.skills
-        if not any(fnmatch.fnmatch(s.slug.lower(), p.lower()) for p in patterns)
-    ]
-    pack.skills = kept
+    only_pats = [p for p in (only or []) if p]
+    ignore_pats = [p for p in (ignore or []) if p]
+    if only_pats:
+        pack.skills = [s for s in pack.skills if _matches_any(s.slug, only_pats)]
+    if ignore_pats:
+        pack.skills = [
+            s for s in pack.skills if not _matches_any(s.slug, ignore_pats)
+        ]
     return pack
 
 
 def load_pack(target: str | Path, subpath: str | None = None,
-              ignore: Sequence[str] | None = None) -> Pack:
+              ignore: Sequence[str] | None = None,
+              only: Sequence[str] | None = None) -> Pack:
     """Load a pack directory, a `--path` subdir of one, or a single skill dir.
 
-    `ignore` is an optional list of slug globs; matching skills are dropped
-    before verification.
+    `ignore` and `only` are optional lists of slug globs applied before
+    verification: `only` keeps matching skills, `ignore` drops them.
     """
     root = Path(target).expanduser().resolve()
     if not root.exists():
@@ -258,34 +264,36 @@ def load_pack(target: str | Path, subpath: str | None = None,
         base = root / subpath
         manifest_path = base / "skills-pack.json"
         if manifest_path.is_file():
-            return _apply_ignore(_load_from_manifest(root, base, manifest_path), ignore)
+            return _apply_filters(
+                _load_from_manifest(root, base, manifest_path), ignore, only)
         # A --path aimed directly at a single skill directory.
         if (base / "SKILL.md").is_file():
             skill = _load_skill(base.name, base, set())
-            return _apply_ignore(
+            return _apply_filters(
                 Pack(name=base.name, root=root, skills=[skill], has_manifest=False),
-                ignore)
-        return _apply_ignore(_load_fallback(root, base), ignore)
+                ignore, only)
+        return _apply_filters(_load_fallback(root, base), ignore, only)
 
     # No --path: packs commonly live under an `aeon/` subdir. Honour a manifest
     # there (or at the root) before treating the target as a single skill.
     for base in (root, root / "aeon"):
         if (base / "skills-pack.json").is_file():
-            return _apply_ignore(
-                _load_from_manifest(root, base, base / "skills-pack.json"), ignore)
+            return _apply_filters(
+                _load_from_manifest(root, base, base / "skills-pack.json"),
+                ignore, only)
 
     # A single skill directory passed directly.
     if (root / "SKILL.md").is_file():
         skill = _load_skill(root.name, root, set())
-        return _apply_ignore(
+        return _apply_filters(
             Pack(name=root.name, root=root, skills=[skill], has_manifest=False),
-            ignore)
+            ignore, only)
 
     for base in (root, root / "aeon"):
         if (base / "skills").is_dir():
-            return _apply_ignore(_load_fallback(root, base), ignore)
+            return _apply_filters(_load_fallback(root, base), ignore, only)
 
-    return _apply_ignore(_load_fallback(root, root), ignore)
+    return _apply_filters(_load_fallback(root, root), ignore, only)
 
 
 def _load_from_manifest(root: Path, base: Path, manifest_path: Path) -> Pack:
