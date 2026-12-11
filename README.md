@@ -261,6 +261,33 @@ The baseline is plain JSON (`{"version": 1, "pack": ..., "skills": {slug:
 are recorded; a baselined capability that is no longer observed is ignored, and
 a capability that appears later surfaces as a fresh mismatch.
 
+### pre-commit hook
+
+To catch drift before it is committed, run juki as a
+[pre-commit](https://pre-commit.com) hook. Add it to your
+`.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/jukitools/juki
+    rev: v1
+    hooks:
+      - id: juki
+```
+
+The `juki` hook scans the repo root and fails the commit on any mismatch or
+secret egress. The `juki-egress` hook fails only on secret egress, treating
+capability drift as a warning. Point either at a specific pack or change the
+gate with `args`:
+
+```yaml
+      - id: juki
+        args: ["path/to/pack", "--fail-on", "egress"]
+```
+
+pre-commit installs juki from the pinned `rev` in its own environment; because
+juki is dependency-free there is nothing else to resolve.
+
 ## Attestations — a verdict anyone can recheck
 
 A juki verdict is only as trustworthy as the person who ran it. `--attest`
