@@ -88,7 +88,7 @@ def _scan_skill(skill: Skill) -> tuple[list[Evidence], list[EgressFinding]]:
                             line=line.strip()[:200],
                         )
                     )
-        egress.extend(scan_text(path, text))
+        egress.extend(scan_text(path, text, is_markdown=path.suffix.lower() == ".md"))
     return found, egress
 
 

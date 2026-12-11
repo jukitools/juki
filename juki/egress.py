@@ -176,6 +176,12 @@ _FILE_READ = re.compile(
     re.IGNORECASE,
 )
 
+# Fences tagged as prose (a template, an example message, a table) document
+# output rather than run anything, so they are skipped like plain prose.
+_PROSE_FENCE_TAGS = {"markdown", "md", "text", "txt"}
+# Any indent: skill docs put fences inside numbered / bulleted list items.
+_FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*([^\s`]*)")
+
 
 @dataclass(frozen=True)
 class EgressFinding:
@@ -316,7 +322,7 @@ def _alias_ref_pattern(name: str) -> re.Pattern[str]:
     )
 
 
-def scan_text(path: Path, text: str) -> list[EgressFinding]:
+def scan_text(path: Path, text: str, *, is_markdown: bool = False) -> list[EgressFinding]:
     """Scan a file's text for secret-egress lines, tagging each with its location.
 
     Beyond the per-line scan, this tracks local variables that are assigned a
@@ -324,12 +330,22 @@ def scan_text(path: Path, text: str) -> list[EgressFinding]:
     shipped on a later line is still classified as egress. The alias is seeded
     only from a secret (an env secret or a known alias), keeping false positives
     narrow; a reassignment to a non-secret value clears it.
+
+    For Markdown (``is_markdown``) only fenced code blocks are scanned — prose
+    that merely quotes a `curl` example or names `PRIVATE_KEY` is documentation,
+    not behavior, and is the bulk of the false positives seen on skill docs.
+    Fences tagged markdown/md/text/txt are prose too.
     """
     out: list[EgressFinding] = []
     # alias name -> the original secret-reference text it carries.
     aliases: dict[str, str] = {}
     # staged file path -> the secret text written into it, for later uploads.
     tainted_files: dict[str, str] = {}
+    # Open fences as a stack of "is prose" flags. Skill docs nest a tagged fence
+    # inside a ```markdown template, so a tagged marker opens a new level and a
+    # bare marker closes the innermost one; anything under a prose level is
+    # skipped.
+    fences: list[bool] = []
 
     def _flag(vector: str, line_no: int, line: str, secret: str) -> None:
         out.append(
@@ -356,6 +372,17 @@ def scan_text(path: Path, text: str) -> list[EgressFinding]:
         return None
 
     for line_no, line in enumerate(text.splitlines(), start=1):
+        if is_markdown:
+            m = _FENCE.match(line)
+            if m:
+                tag = m.group(2).lower()
+                if fences and not tag:
+                    fences.pop()
+                else:
+                    fences.append(tag in _PROSE_FENCE_TAGS)
+                continue
+            if not fences or any(fences):
+                continue
         if not line.strip():
             continue
 
