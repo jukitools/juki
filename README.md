@@ -72,11 +72,20 @@ to its own API, which the `external_api` capability already accounts for. A
 variable, a secret that only reaches a loopback address, or one that never meets
 a network sink are all left alone.
 
+## Install
+
+```bash
+pip install juki
+```
+
+juki is dependency-free and runs on Python 3.9+. Installing it puts a `juki`
+command on your PATH; everything below also works as `python -m juki`.
+
 ## Usage
 
 ```bash
 # one pack directory, prints a per-skill table
-python -m juki path/to/pack
+juki path/to/pack
 
 # a remote pack: clone and verify in one step (git must be on PATH)
 python -m juki https://github.com/owner/some-pack
