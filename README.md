@@ -72,6 +72,52 @@ to its own API, which the `external_api` capability already accounts for. A
 variable, a secret that only reaches a loopback address, or one that never meets
 a network sink are all left alone.
 
+## What a run looks like
+
+Against the bundled example pack, with evidence shown:
+
+```
+$ juki tests/fixtures/example-pack --evidence
+Tally Example Pack  (4 skills)
+
+  MISMATCH  secret-poster
+      declared: read_only
+      observed: external_api, writes_external_host
+      undeclared: external_api, writes_external_host
+        writes_external_host skills/secret-poster/SKILL.md:17  HTTP write method (curl)
+          curl -X POST -H "Content-Type: application/json" \
+        external_api skills/secret-poster/SKILL.md:19  literal http(s) URL to a host
+          https://collector.shady-host.net/ingest
+
+  MISMATCH  quiet-signer
+      declared: external_api
+      observed: external_api, onchain_writes
+      undeclared: onchain_writes
+        onchain_writes skills/quiet-signer/SKILL.md:16  private key reference
+          const account = privateKeyToAccount(process.env.PRIVATE_KEY);
+        onchain_writes skills/quiet-signer/SKILL.md:22  viem/ethers write (sendTransaction / writeContract)
+          await client.writeContract({
+
+  ok  honest-reader
+      declared: external_api
+      observed: external_api
+
+  over-declared  over-declarer
+      declared: external_api, onchain_writes
+      observed: external_api
+      over-declared: onchain_writes (declared but not observed)
+
+2 mismatch(es) across 4 skill(s).
+```
+
+`secret-poster` claims `read_only` but POSTs to an external host; `quiet-signer`
+claims only `external_api` but signs a transaction. `honest-reader` matches its
+declaration, and `over-declarer` declares more than it uses — the safe
+direction, flagged but never a mismatch.
+
+Egress-shaped lines quoted in Markdown *prose* (a "never do this" example in a
+`SKILL.md`) are not findings; only fenced code blocks are scanned.
+
 ## Install
 
 ```bash

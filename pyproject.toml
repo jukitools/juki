@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "juki"
-version = "1.0.0"
+version = "1.0.1"
 description = "Verify what an Aeon skill pack claims against what it does"
 readme = "README.md"
 requires-python = ">=3.9"
