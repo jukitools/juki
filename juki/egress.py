@@ -159,6 +159,23 @@ _BODY_CTX = re.compile(
 
 _URL_DELIM = set(" \t\"'`)},<>\\")
 
+# A redirect that writes to a file: `> path` / `>> path`, capturing the path so
+# a secret staged there can be tracked to a later upload. `>&`/`>&2` (fd dups)
+# and `/dev/null` are not tainted stores.
+_REDIRECT_TO_FILE = re.compile(r">>?\s*(?!&|/dev/null\b)([^\s;|&<>]+)")
+
+# A reference that reads a file into an outbound call on a later line:
+# `@path` / `@/path` (curl upload), `< path` (stdin redirect),
+# `--upload-file path` / `-T path`, or `cat path`. The captured path is matched
+# against the set of files a secret was staged into.
+_FILE_READ = re.compile(
+    r"@([^\s;|&<>\"']+)"
+    r"|<\s*([^\s;|&<>\"']+)"
+    r"|(?:--upload-file|--post-file|-T)\s+([^\s;|&<>\"']+)"
+    r"|\bcat\s+([^\s;|&<>\"']+)",
+    re.IGNORECASE,
+)
+
 
 @dataclass(frozen=True)
 class EgressFinding:
@@ -311,6 +328,8 @@ def scan_text(path: Path, text: str) -> list[EgressFinding]:
     out: list[EgressFinding] = []
     # alias name -> the original secret-reference text it carries.
     aliases: dict[str, str] = {}
+    # staged file path -> the secret text written into it, for later uploads.
+    tainted_files: dict[str, str] = {}
 
     def _flag(vector: str, line_no: int, line: str, secret: str) -> None:
         out.append(
@@ -319,6 +338,22 @@ def scan_text(path: Path, text: str) -> list[EgressFinding]:
                 line=line.strip()[:200], secret=secret,
             )
         )
+
+    def _secret_on_line(line: str) -> str | None:
+        """The secret this line carries (direct ref, known alias, env dump, or
+        credential file), or None — used to decide whether a write taints a file."""
+        sm = SECRET_REF.search(line)
+        if sm is not None:
+            return sm.group(0).strip()
+        for name, origin in aliases.items():
+            if _alias_ref_pattern(name).search(line):
+                return f"${name} \u2190 {origin}"
+        if _ENV_DUMP.search(line):
+            return "environment"
+        fm = _SECRET_FILE.search(line)
+        if fm is not None:
+            return fm.group(0).strip()
+        return None
 
     for line_no, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
@@ -339,6 +374,15 @@ def scan_text(path: Path, text: str) -> list[EgressFinding]:
                 if hit is not None:
                     _flag(hit, line_no, line, f"${name} \u2190 {origin}")
                     break
+            else:
+                self_tainted = _tainted_read(line, tainted_files)
+                if self_tainted is not None:
+                    _flag("file", line_no, line, self_tainted)
+        elif tainted_files and _has_sink(line):
+            # An outbound call that reads a file we saw a secret staged into.
+            staged = _tainted_read(line, tainted_files)
+            if staged is not None:
+                _flag("file", line_no, line, staged)
 
         # Update alias state from any assignments on this line.
         for am in _ALIAS_ASSIGN.finditer(line):
@@ -358,4 +402,24 @@ def scan_text(path: Path, text: str) -> list[EgressFinding]:
                 # Reassigned to a non-secret value: the alias no longer holds one.
                 del aliases[name]
 
+        # Update file taint from any redirect on this line.
+        for rm in _REDIRECT_TO_FILE.finditer(line):
+            dest = rm.group(1)
+            secret = _secret_on_line(line)
+            if secret is not None:
+                tainted_files[dest] = secret
+            elif dest in tainted_files:
+                # Rewritten with non-secret content: no longer a staged secret.
+                del tainted_files[dest]
+
     return out
+
+
+def _tainted_read(line: str, tainted_files: dict[str, str]) -> str | None:
+    """If `line` reads a file previously staged with a secret, return that
+    secret's evidence text; else None."""
+    for fr in _FILE_READ.finditer(line):
+        read_path = next((g for g in fr.groups() if g), None)
+        if read_path is not None and read_path in tainted_files:
+            return f"{read_path} \u2190 {tainted_files[read_path]}"
+    return None
