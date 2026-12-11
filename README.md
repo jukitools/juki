@@ -199,6 +199,48 @@ silent. Pair it with `--strict` or `--fail-on` to also fail the job.
 Remote targets are cloned shallowly into a temporary directory that is removed
 when the run finishes; nothing is left on disk.
 
+### GitHub Action
+
+The `--github` output above is wrapped as a reusable action, so a repo can scan
+its packs in two lines. juki is dependency-free and ships its own source, so the
+action runs it straight from its checkout — no `pip install`, no PyPI.
+
+```yaml
+# .github/workflows/juki.yml
+name: juki
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jukitools/juki@v1
+        with:
+          target: path/to/pack
+          fail-on: egress
+```
+
+Findings land as inline annotations on the pull request. Inputs map onto the
+CLI: `target`, `path`, `format` (`github` default, or `sarif`/`md`/`json`/`text`),
+`fail-on` (`mismatch` / `egress`), `strict`, `only` / `ignore` (one glob per
+line), `baseline`, `config`, `no-config`, `output-file`, and `python-version`.
+
+To feed code scanning instead, set `format: sarif` and `output-file`, then
+upload:
+
+```yaml
+      - uses: jukitools/juki@v1
+        with:
+          target: path/to/pack
+          format: sarif
+          output-file: juki.sarif
+      - uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: juki.sarif
+```
+
 ### Baselines
 
 `--strict` on its own is all-or-nothing: a pack with any known finding can
