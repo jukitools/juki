@@ -4,6 +4,18 @@ All notable changes to juki are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-13
+
+### Added
+
+- Secret-egress detection follows heredoc bodies in shell scripts and fenced
+  shell blocks: `curl -d @- https://host <<EOF` with a secret in the body is
+  reported as `body` egress, and `cat > f <<EOF` with a secret in the body
+  stages `f` so a later `curl --data @f` is reported as `file` egress.
+  Quoted delimiters (`<<'EOF'`) are literal and never flagged; a heredoc that
+  is only printed locally is not flagged. `<<` in Python / JS / TS is treated
+  as a shift operator, not a heredoc.
+
 ## [1.1.0] - 2026-12-12
 
 ### Added

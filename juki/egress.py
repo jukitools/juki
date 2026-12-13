@@ -224,6 +224,13 @@ _FILE_READ = re.compile(
     re.IGNORECASE,
 )
 
+# A heredoc opener `<<EOF`, `<<-EOF`, `<<'EOF'`, `<<"EOF"` (not a `<<<` here-string).
+# A quoted delimiter disables expansion, so `$SECRET` in its body is literal text.
+_HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+_NON_SHELL_SUFFIXES = frozenset(
+    {".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx"}
+)
+
 # Fences tagged as prose (a template, an example message, a table) document
 # output rather than run anything, so they are skipped like plain prose.
 _PROSE_FENCE_TAGS = {"markdown", "md", "text", "txt"}
@@ -402,6 +409,10 @@ def scan_text(path: Path, text: str, *, is_markdown: bool = False) -> list[Egres
     # bare marker closes the innermost one; anything under a prose level is
     # skipped.
     fences: list[bool] = []
+    # Open heredoc: (delimiter, strip_tabs, feeds_sink, dest_file, body_secret).
+    heredoc: tuple[str, bool, bool, str | None, str | None] | None = None
+    # `<<` is a bit shift in these languages, not a heredoc.
+    shell_like = path.suffix.lower() not in _NON_SHELL_SUFFIXES
 
     def _flag(vector: str, line_no: int, line: str, secret: str) -> None:
         out.append(
@@ -439,6 +450,26 @@ def scan_text(path: Path, text: str, *, is_markdown: bool = False) -> list[Egres
                 continue
             if not fences or any(fences):
                 continue
+        if heredoc is not None:
+            delim, strip_tabs, sink_line, dest, body_secret = heredoc
+            body = line.lstrip("\t") if strip_tabs else line
+            if body.rstrip() == delim:
+                if dest is not None:
+                    if body_secret is not None:
+                        if dest in tainted_files or len(tainted_files) < MAX_TRACKED:
+                            tainted_files[dest] = body_secret
+                    else:
+                        tainted_files.pop(dest, None)
+                heredoc = None
+                continue
+            secret = _secret_on_line(line)
+            if secret is not None:
+                if sink_line:
+                    _flag("body", line_no, line, secret)
+                elif body_secret is None:
+                    body_secret = secret
+            heredoc = (delim, strip_tabs, sink_line, dest, body_secret)
+            continue
         if not line.strip():
             continue
 
@@ -490,6 +521,27 @@ def scan_text(path: Path, text: str, *, is_markdown: bool = False) -> list[Egres
             elif name in aliases:
                 # Reassigned to a non-secret value: the alias no longer holds one.
                 del aliases[name]
+
+        # A heredoc opens here: its body is the stdin of this line's command.
+        hm = _HEREDOC.search(line) if shell_like else None
+        if hm is not None:
+            heredoc_dest = None
+            sink = _has_sink(line)
+            if not sink:
+                rm = _REDIRECT_TO_FILE.search(line)
+                if rm is not None and _emits_secret(_writer_of(line, rm.start())):
+                    heredoc_dest = _norm_path(rm.group(1))
+            if hm.group(1):
+                # Quoted delimiter: the body is literal, carries no secret,
+                # but still overwrites any staged file.
+                if heredoc_dest is not None:
+                    tainted_files.pop(heredoc_dest, None)
+                heredoc = (hm.group(2), "<<-" in line[hm.start():hm.start() + 3],
+                           False, None, None)
+            else:
+                heredoc = (hm.group(2), "<<-" in line[hm.start():hm.start() + 3],
+                           sink, heredoc_dest, None)
+            continue
 
         # Update file taint from any redirect on this line.
         for rm in _REDIRECT_TO_FILE.finditer(line):
