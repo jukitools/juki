@@ -4,6 +4,23 @@ All notable changes to juki are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-12
+
+### Added
+
+- Secret-egress tracking now follows secrets staged with `tee` / `tee -a`,
+  quoted or `./`-prefixed file paths, and aliases declared with `local`,
+  `readonly`, `declare` / `typeset` (with flags).
+
+### Fixed
+
+- An alias `$K` no longer matches inside a longer name such as `$KUBE_TOKEN`.
+- Values derived from a secret (`ADDR=$(cast wallet address --private-key $PK)`)
+  and command output redirected to a file (`cast send ... > out.json`) are no
+  longer treated as the secret itself. `$(echo $PK)` still is.
+- Alias and staged-file tracking is capped (256 per file) and alias patterns are
+  cached, so files with thousands of assignments scan in linear time.
+
 ## [1.0.1] - 2026-12-11
 
 ### Fixed

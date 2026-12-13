@@ -32,6 +32,7 @@ carries that name is classified exactly as if the secret sat there directly.
 
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -122,7 +123,8 @@ _ENV_DUMP = re.compile(r"\bprintenv\b(?!\s+[A-Za-z_])|\benv\s*(?:\||>)", re.IGNO
 # the `=(?!=)` lookahead keeps `==` comparisons from reading as assignments.
 _ALIAS_ASSIGN = re.compile(
     r"(?:^|;|&&|\|\||\bthen\b|\bdo\b)\s*"
-    r"(?:export\s+|let\s+|var\s+|const\s+)?"
+    r"(?:export\s+|let\s+|var\s+|const\s+|local\s+|readonly\s+"
+    r"|(?:declare|typeset)\s+(?:-[A-Za-z]+\s+)*)?"
     r"([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*",
 )
 
@@ -162,23 +164,74 @@ _URL_DELIM = set(" \t\"'`)},<>\\")
 # A redirect that writes to a file: `> path` / `>> path`, capturing the path so
 # a secret staged there can be tracked to a later upload. `>&`/`>&2` (fd dups)
 # and `/dev/null` are not tainted stores.
-_REDIRECT_TO_FILE = re.compile(r">>?\s*(?!&|/dev/null\b)([^\s;|&<>]+)")
+_REDIRECT_TO_FILE = re.compile(
+    r"(?:>>?|\btee\s+(?:-a\s+)?)\s*(?!&|/dev/null\b)"
+    r"(\"[^\"]+\"|'[^']+'|[^\s;|&<>]+)"
+)
+
+
+def _norm_path(path: str) -> str:
+    """Normalize a file reference so `"/tmp/k"`, `'k'`, `./k` and `k` compare
+    equal to the path they name."""
+    path = path.strip("\"'")
+    while path.startswith("./"):
+        path = path[2:]
+    return path
+
+
+# Commands that copy their input/arguments to stdout verbatim. A secret passed
+# to one of these and redirected (or captured with `$(...)`) is the secret
+# itself; a secret passed as an argument to any other command (`cast wallet
+# address --private-key $PK`, `cast send ... > out.json`) yields a *derived*
+# value -- an address, a tx receipt -- which is not tracked as the key.
+_VERBATIM_CMD = re.compile(r"^\s*(?:echo|printf|cat|tee|printenv|env)\b")
+_CMD_SUBST = re.compile(r"^\s*[\"']?\s*(?:\$\(|`)")
+
+
+def _writer_of(line: str, pos: int) -> str:
+    """The first command of the pipeline whose output a redirect at `pos`
+    writes: the statement holding `pos`, cut back to its first `|` stage."""
+    head = line[:pos]
+    start = 0
+    for sep in (";", "&&", "||", "$(", "`"):
+        i = head.rfind(sep)
+        if i != -1:
+            start = max(start, i + len(sep))
+    return head[start:].split("|", 1)[0]
+
+
+def _emits_secret(writer: str) -> bool:
+    """True when the writing command copies a secret verbatim (`echo`,
+    `printf`, `cat`, ...) or there is no command at all (a bare `> f`)."""
+    return not writer.strip() or bool(_VERBATIM_CMD.match(writer))
+
+
+def _is_derived(rhs: str) -> bool:
+    """An assignment from command substitution whose command is not a
+    verbatim emitter: the value is derived from the secret, not the secret."""
+    m = _CMD_SUBST.match(rhs)
+    return m is not None and not _VERBATIM_CMD.match(rhs[m.end():])
 
 # A reference that reads a file into an outbound call on a later line:
 # `@path` / `@/path` (curl upload), `< path` (stdin redirect),
 # `--upload-file path` / `-T path`, or `cat path`. The captured path is matched
 # against the set of files a secret was staged into.
 _FILE_READ = re.compile(
-    r"@([^\s;|&<>\"']+)"
-    r"|<\s*([^\s;|&<>\"']+)"
-    r"|(?:--upload-file|--post-file|-T)\s+([^\s;|&<>\"']+)"
-    r"|\bcat\s+([^\s;|&<>\"']+)",
+    r"@[\"']?([^\s;|&<>\"']+)"
+    r"|<\s*[\"']?([^\s;|&<>\"']+)"
+    r"|(?:--upload-file|--post-file|-T)\s+[\"']?([^\s;|&<>\"']+)"
+    r"|\bcat\s+[\"']?([^\s;|&<>\"']+)",
     re.IGNORECASE,
 )
 
 # Fences tagged as prose (a template, an example message, a table) document
 # output rather than run anything, so they are skipped like plain prose.
 _PROSE_FENCE_TAGS = {"markdown", "md", "text", "txt"}
+
+# Cap the per-file alias and tainted-file maps so a hostile file with thousands
+# of distinct secret assignments keeps the scan linear. A known name is always
+# refreshed or cleared; a new one is tracked only while there is room.
+MAX_TRACKED = 256
 # Any indent: skill docs put fences inside numbered / bulleted list items.
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*([^\s`]*)")
 
@@ -312,12 +365,15 @@ def _rhs_after_assign(line: str, eq_end: int) -> str:
     return rest[:cut]
 
 
+@functools.lru_cache(maxsize=1024)
 def _alias_ref_pattern(name: str) -> re.Pattern[str]:
-    """Match a reference to local variable `name`: `$name` / `${name}` (shell,
-    template) or a bare `name` token (JS/Python argument)."""
+    """Match a reference to local variable `name`: `${name}`, `$name` ending at a
+    non-word char (so `K` is not `$KUBE_TOKEN`), or a bare `name` token
+    (JS/Python argument). Cached so each name compiles once."""
     esc = re.escape(name)
     return re.compile(
-        r"\$\{?\s*" + esc + r"\s*\}?"
+        r"\$\{\s*" + esc + r"\s*\}"
+        r"|\$" + esc + r"(?![\w])"
         r"|(?<![\w$.])" + esc + r"(?![\w.])"
     )
 
@@ -415,26 +471,36 @@ def scan_text(path: Path, text: str, *, is_markdown: bool = False) -> list[Egres
         for am in _ALIAS_ASSIGN.finditer(line):
             name = am.group(1)
             rhs = _rhs_after_assign(line, am.end())
+            if _is_derived(rhs):
+                # `ADDR=$(cast wallet address --private-key $PK)`: derived.
+                aliases.pop(name, None)
+                continue
             sm = SECRET_REF.search(rhs)
             if sm is not None:
-                aliases[name] = sm.group(0).strip()
+                if name in aliases or len(aliases) < MAX_TRACKED:
+                    aliases[name] = sm.group(0).strip()
                 continue
             carried = next(
                 (aliases[a] for a in aliases if _alias_ref_pattern(a).search(rhs)),
                 None,
             )
             if carried is not None:
-                aliases[name] = carried
+                if name in aliases or len(aliases) < MAX_TRACKED:
+                    aliases[name] = carried
             elif name in aliases:
                 # Reassigned to a non-secret value: the alias no longer holds one.
                 del aliases[name]
 
         # Update file taint from any redirect on this line.
         for rm in _REDIRECT_TO_FILE.finditer(line):
-            dest = rm.group(1)
+            dest = _norm_path(rm.group(1))
             secret = _secret_on_line(line)
+            if secret is not None and not _emits_secret(_writer_of(line, rm.start())):
+                # The secret is an argument; only the command's output lands here.
+                secret = None
             if secret is not None:
-                tainted_files[dest] = secret
+                if dest in tainted_files or len(tainted_files) < MAX_TRACKED:
+                    tainted_files[dest] = secret
             elif dest in tainted_files:
                 # Rewritten with non-secret content: no longer a staged secret.
                 del tainted_files[dest]
@@ -447,6 +513,8 @@ def _tainted_read(line: str, tainted_files: dict[str, str]) -> str | None:
     secret's evidence text; else None."""
     for fr in _FILE_READ.finditer(line):
         read_path = next((g for g in fr.groups() if g), None)
+        if read_path is not None:
+            read_path = _norm_path(read_path)
         if read_path is not None and read_path in tainted_files:
             return f"{read_path} \u2190 {tainted_files[read_path]}"
     return None
