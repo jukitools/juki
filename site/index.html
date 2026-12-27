@@ -143,6 +143,21 @@
   .btn-line .arr { transition: transform .3s cubic-bezier(.2,.7,.2,1); }
   .btn-line:hover .arr { transform: translateX(5px); }
 
+  /* ---------- contract bar ---------- */
+  .ca { margin-top: 22px; display: flex; align-items: stretch; gap: 0; max-width: 560px; border: 1px solid var(--line); border-radius: 3px; background: var(--panel); font-family: var(--mono); overflow: hidden; }
+  .ca .ca-lab { display: flex; align-items: center; gap: 7px; padding: 10px 12px; font-size: 11px; letter-spacing: .08em; color: var(--stamp); border-right: 1px solid var(--rule); white-space: nowrap; }
+  .ca .ca-lab .bb { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 0 rgba(69,214,164,.6); animation: capulse 2.4s infinite; }
+  @keyframes capulse { 0% { box-shadow: 0 0 0 0 rgba(69,214,164,.5); } 70% { box-shadow: 0 0 0 7px rgba(69,214,164,0); } 100% { box-shadow: 0 0 0 0 rgba(69,214,164,0); } }
+  .ca .ca-addr { flex: 1; display: flex; align-items: center; padding: 10px 12px; font-size: 12.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ca .ca-copy { border: 0; border-left: 1px solid var(--rule); background: transparent; color: var(--ink-soft); font-family: var(--mono); font-size: 11px; letter-spacing: .06em; padding: 0 16px; cursor: pointer; transition: background .2s, color .2s; }
+  .ca .ca-copy:hover { background: var(--ink); color: var(--paper); }
+  .ca .ca-copy.done { color: var(--ok); }
+  @media (max-width: 560px) {
+    .ca { flex-wrap: wrap; }
+    .ca .ca-addr { flex: 1 1 100%; font-size: 11px; border-top: 1px solid var(--rule); }
+    .ca .ca-copy { flex: 1; border-left: 0; border-top: 1px solid var(--rule); padding: 10px 0; }
+  }
+
   /* ===== THE SCANNER (hero visual) ===== */
   .scanner { border: 1px solid var(--line); border-radius: 3px; background: var(--panel); color: #EDE6D6; font-family: var(--mono); overflow: hidden; box-shadow: 14px 14px 0 rgba(241,80,59,.10); position: relative; }
   .scanner .chrome { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid #332c22; font-size: 11.5px; color: #C7BCA6; }
@@ -439,6 +454,11 @@
           <div class="cta">
             <a class="btn btn-ink" href="#install"><span>Run it on a pack</span></a>
             <a class="btn btn-line" href="#reads">See how it reads <span class="arr">→</span></a>
+          </div>
+          <div class="ca" id="caBar">
+            <span class="ca-lab"><span class="bb"></span> $JUKI&nbsp;·&nbsp;CA</span>
+            <span class="ca-addr" id="caAddr">0x8850bf76dbecca26dbf08c5ba7d6a3ac5cba0094</span>
+            <button class="ca-copy" id="caCopy" type="button" aria-label="Copy contract address">COPY</button>
           </div>
         </div>
 
@@ -755,6 +775,28 @@ python -m juki path/to/pack <span class="c-grn">--strict</span><span class="care
     /* ---- strike the word "read-only" on first paint ---- */
     if (!reduce) { document.body.classList.add('lit'); }
     else { document.body.classList.add('lit'); }
+
+    /* ---- contract address copy ---- */
+    (function () {
+      var btn = document.getElementById('caCopy');
+      var addrEl = document.getElementById('caAddr');
+      if (!btn || !addrEl) return;
+      btn.addEventListener('click', function () {
+        var addr = (addrEl.textContent || '').trim();
+        function flash() {
+          btn.textContent = 'COPIED';
+          btn.classList.add('done');
+          setTimeout(function () { btn.textContent = 'COPY'; btn.classList.remove('done'); }, 1400);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(addr).then(flash, function () {
+            try { var r = document.createRange(); r.selectNode(addrEl); var s = window.getSelection(); s.removeAllRanges(); s.addRange(r); document.execCommand('copy'); s.removeAllRanges(); flash(); } catch (e) {}
+          });
+        } else {
+          try { var r = document.createRange(); r.selectNode(addrEl); var s = window.getSelection(); s.removeAllRanges(); s.addRange(r); document.execCommand('copy'); s.removeAllRanges(); flash(); } catch (e) {}
+        }
+      });
+    })();
 
     /* ---- printed report: reveal lines one by one when scrolled to ---- */
     var report = document.getElementById('report');

@@ -26,5 +26,19 @@
       "paper": "#071512",
       "ink": "#E2F4EC"
     }
+  },
+  "launch": {
+    "chain": "Robinhood Chain",
+    "chainId": 4663,
+    "launchpad": "Pons v2",
+    "pair": "native ETH",
+    "supply": "1000000000",
+    "supplyNote": "Pons v2 default (1,000,000,000 x 1e18). Confirm against the factory default at launch time.",
+    "creatorTaxBps": 300,
+    "creatorTaxNote": "3% creator tax.",
+    "buyback": false,
+    "creatorFeeRecipient": "TBD — set manually at launch (never commit a private key or the recipient to GitHub)",
+    "devBuy": null,
+    "bundle": null
   }
 }
