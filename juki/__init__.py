@@ -1,3 +1,3 @@
 """juki — verify what an agent skill pack claims against what it does."""
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"

